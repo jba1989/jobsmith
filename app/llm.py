@@ -98,6 +98,16 @@ def get_llm(
                             model=None if choice == "auto" else choice,
                             timeout=timeout or 300,
                             structured_retries=structured_retries or 3)
+    if backend == "agy_cli":
+        from app.llm_cli import AgyCLIChat
+        choice = settings.cli_model("agy_cli")
+        return AgyCLIChat(
+            tier,
+            max_tokens=max_tokens,
+            model=None if choice == "auto" else choice,
+            timeout=timeout or 300,
+            structured_retries=structured_retries or 3,
+        )
     if backend == "openai":
         # BYOK：OpenAI 相容端點（OpenAI / DeepSeek / Gemini / Ollama / vLLM…）。
         from langchain_openai import ChatOpenAI

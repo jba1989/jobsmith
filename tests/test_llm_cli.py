@@ -426,3 +426,57 @@ def test_find_cli_returns_none_when_missing_everywhere(monkeypatch):
     monkeypatch.setattr(cli.shutil, "which", lambda n: None)
     monkeypatch.setattr(cli, "_cli_search_paths", lambda name: [])
     assert cli._find_cli("claude", "CLAUDE_CLI_PATH") is None
+
+
+def test_run_agy_strips_api_keys_and_parses_envelope(monkeypatch):
+    seen = {}
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({
+            "status": "SUCCESS",
+            "response": "OK",
+            "usage": {"input_tokens": 10, "output_tokens": 5, "thinking_tokens": 2, "cache_read_tokens": 3},
+        })
+        stderr = ""
+
+    def fake_run(args, *, env, timeout, stdin_text=None):
+        seen["args"] = args
+        seen["env"] = env
+        return FakeProc()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
+    monkeypatch.setenv("GOOGLE_API_KEY", "goog-secret")
+    monkeypatch.setattr(cli, "_run_process", fake_run)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/agy")
+
+    out = cli._run_agy("hello", model="gemini-4-hydrogen-medium", effort="low")
+    assert out == "OK"
+    assert "GEMINI_API_KEY" not in seen["env"]
+    assert "GOOGLE_API_KEY" not in seen["env"]
+    assert "--output-format" in seen["args"]
+    assert "--disable-slash-commands" in seen["args"]
+    assert "--model" in seen["args"]
+    assert "gemini-4-hydrogen-medium" in seen["args"]
+    assert "--effort" in seen["args"]
+    assert "low" in seen["args"]
+
+
+def test_run_agy_raises_on_error_status(monkeypatch):
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"status": "ERROR", "error": "auth required"})
+        stderr = ""
+
+    monkeypatch.setattr(cli, "_run_process", lambda *a, **kw: FakeProc())
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/agy")
+    with pytest.raises(RuntimeError) as ei:
+        cli._run_agy("hello")
+    assert "auth required" in str(ei.value)
+
+
+def test_agy_structured_parses(monkeypatch):
+    monkeypatch.setattr(cli, "_run_agy", lambda prompt, model=None, timeout=None, effort=None: '{"name": "王", "score": 95}')
+    out = cli.AgyCLIChat("standard").with_structured_output(Toy).invoke([("system", "s"), ("human", "h")])
+    assert isinstance(out, Toy)
+    assert out.name == "王" and out.score == 95

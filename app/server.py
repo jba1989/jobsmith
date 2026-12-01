@@ -1227,6 +1227,8 @@ def _backend_available(name: str) -> bool:
         return bool(_find_cli("claude", "CLAUDE_CLI_PATH"))
     if name == "codex_cli":
         return bool(_find_cli("codex", "CODEX_CLI_PATH"))
+    if name == "agy_cli":
+        return bool(_find_cli("agy", "AGY_CLI_PATH"))
     if name == "ollama":
         return bool(settings.local_model_base_url() and settings.local_model_model())
     if name == "openai":  # 有金鑰，或有 base_url（如 Ollama / LM Studio 本機免金鑰）即可
@@ -1242,7 +1244,8 @@ def _cli_version(name: str) -> str:
 
     from app.llm_cli import _find_cli
     spec = {"claude_cli": ("CLAUDE_CLI_PATH", "claude"),
-            "codex_cli": ("CODEX_CLI_PATH", "codex")}.get(name)
+            "codex_cli": ("CODEX_CLI_PATH", "codex"),
+            "agy_cli": ("AGY_CLI_PATH", "agy")}.get(name)
     if not spec:
         return ""
     exe = _find_cli(spec[1], spec[0])
@@ -1451,6 +1454,17 @@ def _probe_codex() -> str:
                       extra_args=["-c", 'model_reasoning_effort="low"'])
 
 
+def _probe_agy() -> str:
+    from app.llm_cli import _run_agy
+    choice = settings.cli_model("agy_cli")
+    return _run_agy(
+        _PROBE_PROMPT,
+        None if choice == "auto" else choice,
+        timeout=_PROBE_TIMEOUT,
+        effort="low",
+    )
+
+
 def _probe_openai() -> str:
     """用目前 BYOK 設定（base_url + key + model）跑一次極短呼叫。"""
     from langchain_openai import ChatOpenAI
@@ -1483,6 +1497,8 @@ def _probe_backend(name: str) -> str:
         return _probe_claude()
     if name == "codex_cli":
         return _probe_codex()
+    if name == "agy_cli":
+        return _probe_agy()
     if name == "ollama":
         return _probe_local_model()
     if name == "openai":
@@ -1503,7 +1519,7 @@ _backend_live_at: dict[str, float] = {}
 
 def _backend_signature(name: str) -> str:
     """後端 + 影響連線的設定（模型/端點）組成快取鍵；任一改變就重新探測。"""
-    if name in ("claude_cli", "codex_cli"):
+    if name in ("claude_cli", "codex_cli", "agy_cli"):
         return f"{name}:{settings.cli_model(name)}"
     if name == "ollama":
         return (
@@ -1534,6 +1550,9 @@ def _probe_failure_message(name: str) -> str:
                 "或到右上角控制台按「測試」確認連線後，再開始搜尋。")
     if name == "codex_cli":
         return ("Codex CLI 接不通——多半是還沒登入。請先在終端機執行 `codex` 完成登入，"
+                "或到右上角控制台按「測試」確認連線後，再開始搜尋。")
+    if name == "agy_cli":
+        return ("Antigravity CLI 接不通——多半是還沒登入。請先在終端機執行 `agy` 完成登入，"
                 "或到右上角控制台按「測試」確認連線後，再開始搜尋。")
     if name == "ollama":
         return ("本機模型接不通，請確認 Ollama 或 llama.cpp server 已啟動、base URL 正確，"

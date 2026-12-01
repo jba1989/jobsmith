@@ -25,16 +25,17 @@ def get_model(tier: str) -> str:
 
 
 # 可選後端（仿 open-design 的「本機 CLI ＋ BYOK」）：
-# - claude_cli / codex_cli：本機 CLI 訂閱，免 API key、不吃額度（預設，主推）。
+# - claude_cli / codex_cli / agy_cli：本機 CLI 訂閱，免 API key、不吃額度（預設，主推）。
 # - ollama：本機模型（Ollama 預設；llama.cpp 可用自訂 OpenAI 相容端點）。
 # - openai：BYOK 的 OpenAI 相容端點（base_url + key + model），一個後端吃 OpenAI / DeepSeek /
 #           Gemini / Groq / OpenRouter / Ollama / LM Studio / vLLM 等任何相容服務。
 # - anthropic：Anthropic API 金鑰（雲端/部署可選，不在主選單露出）。
-SUPPORTED_BACKENDS: tuple[str, ...] = ("claude_cli", "codex_cli", "ollama", "openai", "anthropic")
+SUPPORTED_BACKENDS: tuple[str, ...] = ("claude_cli", "codex_cli", "agy_cli", "ollama", "openai", "anthropic")
 
 BACKEND_LABELS: dict[str, str] = {
     "claude_cli": "Claude Code CLI（訂閱）",
     "codex_cli": "Codex CLI（訂閱）",
+    "agy_cli": "Antigravity CLI（訂閱）",
     "ollama": "本機模型（Ollama / llama.cpp）",
     "openai": "OpenAI 相容 (BYOK)",
     "anthropic": "Anthropic API（金鑰）",
@@ -42,7 +43,7 @@ BACKEND_LABELS: dict[str, str] = {
 
 # 後端類型：cli=本機 CLI 訂閱、local=本機模型、byok=自帶金鑰的 OpenAI 相容端點、api=雲端 API 金鑰。
 BACKEND_KIND: dict[str, str] = {
-    "claude_cli": "cli", "codex_cli": "cli", "ollama": "local",
+    "claude_cli": "cli", "codex_cli": "cli", "agy_cli": "cli", "ollama": "local",
     "openai": "byok", "anthropic": "api",
 }
 
@@ -73,8 +74,9 @@ def set_backend(name: str, *, persist: bool = False) -> None:
 CLI_MODEL_CHOICES: dict[str, list[str]] = {
     "claude_cli": ["auto"],
     "codex_cli": ["auto"],
+    "agy_cli": ["auto"],
 }
-_cli_model: dict[str, str] = {"claude_cli": "auto", "codex_cli": "auto"}
+_cli_model: dict[str, str] = {"claude_cli": "auto", "codex_cli": "auto", "agy_cli": "auto"}
 
 
 def cli_model(backend: str) -> str:
@@ -85,6 +87,8 @@ def cli_model(backend: str) -> str:
             return snapshot.claude_cli_model
         if backend == "codex_cli":
             return snapshot.codex_cli_model
+        if backend == "agy_cli":
+            return snapshot.agy_cli_model
     return _cli_model.get(backend, "auto")
 
 
@@ -163,6 +167,7 @@ class BackendSnapshot:
     local_base_url: str
     local_api_key: str
     local_model: str
+    agy_cli_model: str = "auto"
 
 
 _BACKEND_CONTEXT: contextvars.ContextVar[BackendSnapshot | None] = contextvars.ContextVar(
@@ -194,6 +199,7 @@ def capture_backend_snapshot() -> BackendSnapshot:
         backend=_current_backend,
         claude_cli_model=_cli_model["claude_cli"],
         codex_cli_model=_cli_model["codex_cli"],
+        agy_cli_model=_cli_model["agy_cli"],
         byok_base_url=_byok["base_url"],
         byok_api_key=_byok["api_key"],
         byok_model=_byok["model"],

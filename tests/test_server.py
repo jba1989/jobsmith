@@ -1137,17 +1137,27 @@ def test_backend_test_reports_failure_on_probe_error(monkeypatch):
     assert r.status_code == 200 and r.json()["ok"] is False
 
 
+def test_backend_test_agy_probe(monkeypatch):
+    monkeypatch.setattr(server_mod, "_backend_available", lambda name: name == "agy_cli")
+    monkeypatch.setattr(server_mod, "_probe_agy", lambda: "1")
+    client = TestClient(server_mod.app)
+    r = client.post("/api/backend/test", json={"backend": "agy_cli"})
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
 def test_get_backend_includes_byok_and_cli_models():
     client = TestClient(server_mod.app)
     d = client.get("/api/backend").json()
     ids = [o["id"] for o in d["options"]]
     assert "openai" in ids                                 # BYOK 後端也列出
     assert "ollama" in ids                                 # 本機模型後端也列出
+    assert "agy_cli" in ids                                # AGY CLI 後端也列出
     assert all("kind" in o for o in d["options"])          # 帶後端類型
     assert next(o for o in d["options"] if o["id"] == "ollama")["kind"] == "local"
     assert d["cli_models"]["claude_cli"]["current"] == "auto"
     assert d["cli_models"]["claude_cli"]["choices"] == ["auto"]
     assert d["cli_models"]["codex_cli"]["choices"] == ["auto"]
+    assert d["cli_models"]["agy_cli"]["choices"] == ["auto"]
     assert "has_key" in d["byok"]                          # 不外洩金鑰本身
     assert d["local_models"]["provider"] in {"ollama", "llama_cpp", "custom"}
     assert "api_key" not in d["local_models"]

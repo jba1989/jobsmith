@@ -26,12 +26,13 @@ interface BackendData {
   local_models?: { provider?: LocalModelProvider; base_url?: string; model?: string; has_key?: boolean }
 }
 
-const ONBOARD_IDS = ["claude_cli", "codex_cli", "ollama", "openai"]
-const CLI_IDS = ["claude_cli", "codex_cli"]
+const ONBOARD_IDS = ["claude_cli", "codex_cli", "agy_cli", "ollama", "openai"]
+const CLI_IDS = ["claude_cli", "codex_cli", "agy_cli"]
 
 const DESC: Record<string, string> = {
   claude_cli: "使用本機 Claude Code CLI，不需要在本 App 內輸入 API key。",
   codex_cli: "使用本機 Codex CLI，不需要在本 App 內輸入 API key。",
+  agy_cli: "使用本機 Antigravity (agy) CLI，不需要在本 App 內輸入 API key。",
   ollama: "使用 Ollama 或 llama.cpp 本機模型，適合免費、隱私優先的職缺排序與初步篩選。",
   openai: "使用 OpenAI 相容端點，適合 OpenAI、DeepSeek、Groq、OpenRouter、Ollama、LM Studio。",
 }

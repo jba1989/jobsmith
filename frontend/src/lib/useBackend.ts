@@ -122,6 +122,7 @@ export function useBackend(reloadKey = 0) {
 export const CLI_AGENTS: { id: string; name: string }[] = [
   { id: "claude_cli", name: "Claude Code" },
   { id: "codex_cli", name: "Codex CLI" },
+  { id: "agy_cli", name: "Antigravity (AGY)" },
 ]
 
 export function modelLabel(m: string | undefined): string {

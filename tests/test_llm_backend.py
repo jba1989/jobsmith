@@ -72,6 +72,16 @@ def test_codex_cli_backend_selected(monkeypatch):
     assert isinstance(llm, CodexCLIChat)
 
 
+def test_agy_cli_backend_selected(monkeypatch):
+    m = _reload(monkeypatch, "agy_cli")
+    from app.llm_cli import AgyCLIChat
+    llm = m.get_llm("cheap")
+    assert isinstance(llm, AgyCLIChat)
+    assert llm.model is None
+    assert llm._effort() == "low"
+    assert m.get_llm("deep")._effort() == "high"
+
+
 def test_openai_backend_selected(monkeypatch):
     monkeypatch.setenv("LLM_BACKEND", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")

@@ -365,19 +365,28 @@ def _record_usage(envelope: dict) -> None:
 class _CLIStructured:
     """通用結構化包裝：呼叫 runner、抽 JSON、驗證、失敗帶欄位錯誤重試。"""
 
-    def __init__(self, runner, model, schema, timeout: int = _TIMEOUT, max_tries: int = _MAX_TRIES):
+    def __init__(
+        self,
+        runner,
+        model,
+        schema,
+        timeout: int = _TIMEOUT,
+        max_tries: int = _MAX_TRIES,
+        backend_label: str = "Claude Code CLI",
+    ):
         self._runner = runner
         self._model = model
         self._schema = schema
         self._timeout = timeout
         self._max_tries = max_tries
+        self._backend_label = backend_label
 
     def invoke(self, messages):
         return _structured_loop(
             lambda prompt: self._runner(prompt, self._model, timeout=self._timeout),
             self._schema,
             messages,
-            "Claude Code CLI",
+            self._backend_label,
             max_tries=self._max_tries,
         )
 
@@ -499,3 +508,122 @@ class CodexCLIChat:
     def invoke(self, messages):
         system, human = _messages_to_prompt(messages)
         return _run_codex(_join_prompt(system, human), timeout=self.timeout, extra_args=self._extra())
+
+
+# ---------------------------------------------------------------------------
+# Antigravity CLI（agy -p）
+# ---------------------------------------------------------------------------
+
+
+def _record_agy_usage(envelope: dict) -> None:
+    """把 agy -p envelope 的 usage 回報給 telemetry。"""
+    try:
+        from app import telemetry
+        usage = envelope.get("usage") or {}
+        in_tok = int(usage.get("input_tokens", 0) or 0) + int(usage.get("cache_read_tokens", 0) or 0)
+        out_tok = int(usage.get("output_tokens", 0) or 0) + int(usage.get("thinking_tokens", 0) or 0)
+        telemetry.record_llm(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=0.0,
+        )
+    except Exception:  # telemetry 失敗不可影響主流程
+        pass
+
+
+def _run_agy(
+    prompt: str,
+    model: str | None = None,
+    *,
+    timeout: int = _TIMEOUT,
+    effort: str | None = None,
+) -> str:
+    """呼叫 `agy -p`（訂閱），以 --output-format json 取模型回覆。"""
+    exe = _find_cli("agy", "AGY_CLI_PATH")
+    if not exe:
+        raise RuntimeError("找不到 agy CLI，請確認已安裝並在 PATH。")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    }
+    args = [
+        exe,
+        "-p",
+        _safe_arg(prompt),
+        "--output-format",
+        "json",
+        "--disable-slash-commands",
+        "--dangerously-skip-permissions",
+    ]
+    if model:
+        args += ["--model", model]
+    if effort:
+        args += ["--effort", effort]
+    proc = _run_process(args, env=env, timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(f"agy CLI 失敗（rc={proc.returncode}）：{(proc.stderr or '')[:300]}")
+    try:
+        envelope = json.loads(_extract_json(proc.stdout))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            "agy CLI 未輸出 JSON（--output-format json 失效或夾雜其他輸出）："
+            f"{(proc.stdout or '').strip()[:300]!r}"
+        ) from exc
+    status = str(envelope.get("status") or "").upper()
+    if status and status != "SUCCESS":
+        raise RuntimeError(
+            f"agy CLI 回報錯誤（status={status}）：{envelope.get('error') or envelope.get('response')}"
+        )
+    _record_agy_usage(envelope)
+    return envelope.get("response", "")
+
+
+class AgyCLIChat:
+    """相容 LangChain 介面的 Antigravity CLI（agy -p）後端。
+
+    model=None 時沿用 agy 自身設定的預設模型；指定 model 時以 --model 覆寫。
+    """
+
+    def __init__(
+        self,
+        tier: str = "standard",
+        max_tokens: int = 2000,
+        model: str | None = None,
+        timeout: int = _TIMEOUT,
+        structured_retries: int = _MAX_TRIES,
+    ):
+        self.tier = tier
+        self.max_tokens = max_tokens
+        self.model = model
+        self.timeout = timeout
+        self.structured_retries = structured_retries
+
+    def _effort(self) -> str | None:
+        if self.tier == "cheap":
+            return "low"
+        if self.tier == "deep":
+            return "high"
+        return None
+
+    def with_structured_output(self, schema):
+        effort = self._effort()
+        return _CLIStructured(
+            lambda prompt, model, timeout=_TIMEOUT: _run_agy(
+                prompt, model, timeout=timeout, effort=effort
+            ),
+            self.model,
+            schema,
+            timeout=self.timeout,
+            max_tries=self.structured_retries,
+            backend_label="Antigravity CLI",
+        )
+
+    def invoke(self, messages):
+        system, human = _messages_to_prompt(messages)
+        return _run_agy(
+            _join_prompt(system, human),
+            self.model,
+            timeout=self.timeout,
+            effort=self._effort(),
+        )
