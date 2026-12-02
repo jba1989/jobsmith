@@ -68,15 +68,53 @@ def set_backend(name: str, *, persist: bool = False) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 本機 CLI 模型策略：'auto' = 使用 Jobsmith 內建安全預設（Codex 不指定模型，Claude 依任務分層）。
-# 不在 UI 硬編碼模型名，避免使用者誤以為下拉選項是實際偵測到、可呼叫的模型。
+# 本機 CLI 模型與 Effort 策略：
+# 'auto' = 使用 Jobsmith 內建預設（依任務分層或交由 CLI 自身預設）。
 # ---------------------------------------------------------------------------
 CLI_MODEL_CHOICES: dict[str, list[str]] = {
-    "claude_cli": ["auto"],
-    "codex_cli": ["auto"],
-    "agy_cli": ["auto"],
+    "claude_cli": ["auto", "haiku", "sonnet", "opus"],
+    "codex_cli": ["auto", "gpt-5.4", "gpt-5.3-codex", "gpt-5-codex", "o3", "o4-mini"],
+    "agy_cli": [
+        "auto",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-pro-orchestrator-argon",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+    ],
 }
+_cli_model_choices_override: dict[str, list[str]] = {}
 _cli_model: dict[str, str] = {"claude_cli": "auto", "codex_cli": "auto", "agy_cli": "auto"}
+
+CLI_EFFORT_CHOICES: dict[str, list[str]] = {
+    "claude_cli": ["auto"],
+    "codex_cli": ["auto", "low", "medium", "high"],
+    "agy_cli": ["auto", "low", "medium", "high", "xhigh", "max"],
+}
+_cli_effort: dict[str, str] = {"claude_cli": "auto", "codex_cli": "auto", "agy_cli": "auto"}
+
+
+def cli_model_choices(backend: str) -> list[str]:
+    """回傳指定 CLI 後端可選的模型清單（永遠保留 'auto' 在首位）。"""
+    if backend not in CLI_MODEL_CHOICES:
+        return []
+    return list(_cli_model_choices_override.get(backend) or CLI_MODEL_CHOICES[backend])
+
+
+def set_cli_model_choices(backend: str, models: list[str]) -> list[str]:
+    """更新指定 CLI 後端偵測到的模型清單（保留 'auto'）。"""
+    if backend not in CLI_MODEL_CHOICES:
+        raise ValueError(f"非 CLI 後端不支援模型清單：{backend!r}")
+    cleaned = ["auto"]
+    for item in models:
+        val = (item or "").strip()
+        if val and val != "auto" and val not in cleaned:
+            cleaned.append(val)
+    _cli_model_choices_override[backend] = cleaned
+    return list(cleaned)
 
 
 def cli_model(backend: str) -> str:
@@ -93,13 +131,36 @@ def cli_model(backend: str) -> str:
 
 
 def set_cli_model(backend: str, model: str) -> None:
-    """設定 CLI 後端的模型策略；非 CLI 後端或未知策略丟 ValueError。"""
+    """設定 CLI 後端的模型；非 CLI 後端或未知模型丟 ValueError。"""
     if backend not in _cli_model:
         raise ValueError(f"非 CLI 後端不支援模型選擇：{backend!r}")
     value = (model or "auto").strip() or "auto"
-    if value not in CLI_MODEL_CHOICES[backend]:
-        raise ValueError("本機 CLI 模型不可由 Jobsmith 硬編碼選擇；請使用 auto 或在 CLI 自身設定模型。")
+    if value not in cli_model_choices(backend):
+        raise ValueError(f"不支援的 {backend} 模型：{value!r}")
     _cli_model[backend] = value
+
+
+def cli_effort(backend: str) -> str:
+    """該 CLI 後端目前選的 effort（'auto' = 依任務分層或交由 CLI 預設）。"""
+    snapshot = _BACKEND_CONTEXT.get()
+    if snapshot is not None:
+        if backend == "claude_cli":
+            return snapshot.claude_cli_effort
+        if backend == "codex_cli":
+            return snapshot.codex_cli_effort
+        if backend == "agy_cli":
+            return snapshot.agy_cli_effort
+    return _cli_effort.get(backend, "auto")
+
+
+def set_cli_effort(backend: str, effort: str) -> None:
+    """設定 CLI 後端的 effort；非 CLI 後端或未知選項丟 ValueError。"""
+    if backend not in _cli_effort:
+        raise ValueError(f"非 CLI 後端不支援 effort 選擇：{backend!r}")
+    value = (effort or "auto").strip() or "auto"
+    if value not in CLI_EFFORT_CHOICES[backend]:
+        raise ValueError(f"不支援的 {backend} effort：{value!r}")
+    _cli_effort[backend] = value
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +229,9 @@ class BackendSnapshot:
     local_api_key: str
     local_model: str
     agy_cli_model: str = "auto"
+    claude_cli_effort: str = "auto"
+    codex_cli_effort: str = "auto"
+    agy_cli_effort: str = "auto"
 
 
 _BACKEND_CONTEXT: contextvars.ContextVar[BackendSnapshot | None] = contextvars.ContextVar(
@@ -200,6 +264,9 @@ def capture_backend_snapshot() -> BackendSnapshot:
         claude_cli_model=_cli_model["claude_cli"],
         codex_cli_model=_cli_model["codex_cli"],
         agy_cli_model=_cli_model["agy_cli"],
+        claude_cli_effort=_cli_effort["claude_cli"],
+        codex_cli_effort=_cli_effort["codex_cli"],
+        agy_cli_effort=_cli_effort["agy_cli"],
         byok_base_url=_byok["base_url"],
         byok_api_key=_byok["api_key"],
         byok_model=_byok["model"],

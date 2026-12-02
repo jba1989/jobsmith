@@ -112,25 +112,59 @@ def test_ollama_backend_uses_local_model_config(monkeypatch):
     assert str(getattr(llm, "openai_api_base", "")) == "http://127.0.0.1:11434/v1"
 
 
-def test_claude_cli_rejects_manual_model_override(monkeypatch):
+def test_claude_cli_model_selection(monkeypatch):
     m = _reload(monkeypatch, "claude_cli")
     settings_mod.set_cli_model("claude_cli", "auto")
     assert m.get_llm("deep").model == "opus"         # auto 使用 Jobsmith 分層預設
+    settings_mod.set_cli_model("claude_cli", "sonnet")
+    assert m.get_llm("deep").model == "sonnet"
     with pytest.raises(ValueError):
-        settings_mod.set_cli_model("claude_cli", "sonnet")
+        settings_mod.set_cli_model("claude_cli", "unknown-model")
 
 
-def test_codex_cli_rejects_manual_model_override(monkeypatch):
+def test_codex_cli_model_and_effort_selection(monkeypatch):
     m = _reload(monkeypatch, "codex_cli")
     settings_mod.set_cli_model("codex_cli", "auto")
+    settings_mod.set_cli_effort("codex_cli", "auto")
     llm = m.get_llm("standard")
     assert llm.model is None
     assert llm._extra() == [
         "-c",
         'model_reasoning_effort="low"',
     ]
+    settings_mod.set_cli_model("codex_cli", "gpt-5-codex")
+    settings_mod.set_cli_effort("codex_cli", "high")
+    llm2 = m.get_llm("standard")
+    assert llm2.model == "gpt-5-codex"
+    assert llm2._extra() == [
+        "-c",
+        'model_reasoning_effort="high"',
+        "-c",
+        'model="gpt-5-codex"',
+    ]
     with pytest.raises(ValueError):
-        settings_mod.set_cli_model("codex_cli", "gpt-5-codex")
+        settings_mod.set_cli_model("codex_cli", "unknown-codex")
+    with pytest.raises(ValueError):
+        settings_mod.set_cli_effort("codex_cli", "xhigh")
+
+
+def test_agy_cli_model_and_effort_selection(monkeypatch):
+    m = _reload(monkeypatch, "agy_cli")
+    settings_mod.set_cli_model("agy_cli", "auto")
+    settings_mod.set_cli_effort("agy_cli", "auto")
+    llm = m.get_llm("standard")
+    assert llm.model is None
+    assert llm._effort() is None
+    assert m.get_llm("cheap")._effort() == "low"
+    assert m.get_llm("deep")._effort() == "high"
+
+    settings_mod.set_cli_model("agy_cli", "gemini-4-hydrogen")
+    settings_mod.set_cli_effort("agy_cli", "xhigh")
+    llm2 = m.get_llm("standard")
+    assert llm2.model == "gemini-4-hydrogen"
+    assert llm2._effort() == "xhigh"
+    with pytest.raises(ValueError):
+        settings_mod.set_cli_effort("agy_cli", "turbo")
 
 
 def test_set_cli_model_rejects_non_cli(monkeypatch):

@@ -482,17 +482,20 @@ class CodexCLIChat:
         tier: str = "standard",
         max_tokens: int = 2000,
         model: str | None = None,
+        effort: str | None = None,
         timeout: int = _TIMEOUT,
         structured_retries: int = _MAX_TRIES,
     ):
         self.tier = tier
         self.max_tokens = max_tokens
         self.model = model
+        self.effort = effort
         self.timeout = timeout
         self.structured_retries = structured_retries
 
     def _extra(self) -> list[str]:
-        args = ["-c", 'model_reasoning_effort="low"']
+        effort = self.effort or "low"
+        args = ["-c", f'model_reasoning_effort="{effort}"']
         if self.model:
             args += ["-c", f'model="{self.model}"']
         return args
@@ -590,16 +593,20 @@ class AgyCLIChat:
         tier: str = "standard",
         max_tokens: int = 2000,
         model: str | None = None,
+        effort: str | None = None,
         timeout: int = _TIMEOUT,
         structured_retries: int = _MAX_TRIES,
     ):
         self.tier = tier
         self.max_tokens = max_tokens
         self.model = model
+        self.effort = effort
         self.timeout = timeout
         self.structured_retries = structured_retries
 
     def _effort(self) -> str | None:
+        if self.effort is not None:
+            return self.effort
         if self.tier == "cheap":
             return "low"
         if self.tier == "deep":

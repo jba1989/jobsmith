@@ -94,17 +94,21 @@ def get_llm(
     if backend == "codex_cli":
         from app.llm_cli import CodexCLIChat
         choice = settings.cli_model("codex_cli")
+        effort = settings.cli_effort("codex_cli")
         return CodexCLIChat(tier, max_tokens=max_tokens,
                             model=None if choice == "auto" else choice,
+                            effort=None if effort == "auto" else effort,
                             timeout=timeout or 300,
                             structured_retries=structured_retries or 3)
     if backend == "agy_cli":
         from app.llm_cli import AgyCLIChat
         choice = settings.cli_model("agy_cli")
+        effort = settings.cli_effort("agy_cli")
         return AgyCLIChat(
             tier,
             max_tokens=max_tokens,
             model=None if choice == "auto" else choice,
+            effort=None if effort == "auto" else effort,
             timeout=timeout or 300,
             structured_retries=structured_retries or 3,
         )

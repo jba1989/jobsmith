@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { useBackend, CLI_AGENTS } from "../lib/useBackend"
+import { CliStrategyFields } from "./CliStrategyFields"
 import type { ByokForm } from "../lib/useBackend"
 import {
   LOCAL_MODEL_PROVIDERS,
@@ -134,16 +135,15 @@ export function ExecutionSettings({ onClose }: { onClose: () => void }) {
               })}
             </div>
 
-            <div className="mt-3 flex items-center gap-2">
-              <span className="text-sm text-slate-600">模型策略</span>
-              <select value={d.cli_models[cliTestId]?.current || "auto"} disabled={be.busy}
-                onChange={(e) => be.setModel(cliTestId, e.target.value)}
-                className="flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50">
-                {(d.cli_models[cliTestId]?.choices || ["auto"]).map((c) => (
-                  <option key={c} value={c}>{c === "auto" ? "預設策略" : c}</option>
-                ))}
-              </select>
-            </div>
+            <CliStrategyFields
+              backend={cliTestId}
+              cliModel={d.cli_models[cliTestId]}
+              cliEffort={d.cli_efforts?.[cliTestId]}
+              busy={be.busy}
+              onModelChange={be.setModel}
+              onEffortChange={be.setEffort}
+              onDetectModels={be.detectCliModels}
+            />
             <TestLine t={be.tests[cliTestId]} />
           </div>
         )}

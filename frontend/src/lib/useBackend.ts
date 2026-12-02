@@ -5,6 +5,8 @@ import { newTaskId, stopTask } from "./taskControl"
 // 後端控制台共用資料層：右上角 popover 與「執行設定」面板都用這個 hook。
 export interface BackendOption { id: string; label: string; available: boolean; kind: string; version?: string }
 export interface CliModel { choices: string[]; current: string }
+export interface CliEffort { choices: string[]; current: string }
+export interface CliModelDetectResult { ok: boolean; models: string[]; message: string }
 export interface ByokCfg { base_url: string; model: string; has_key: boolean }
 export interface LocalModelCfg { provider: LocalModelProvider; base_url: string; model: string; has_key: boolean }
 export interface LocalModelDetectResult { ok: boolean; models: string[]; message: string }
@@ -12,6 +14,7 @@ export interface BackendData {
   current: string
   options: BackendOption[]
   cli_models: Record<string, CliModel>
+  cli_efforts?: Record<string, CliEffort>
   byok: ByokCfg
   local_models: LocalModelCfg
 }
@@ -52,6 +55,37 @@ export function useBackend(reloadKey = 0) {
   async function setModel(backend: string, model: string) {
     setData((d) => (d ? { ...d, cli_models: { ...d.cli_models, [backend]: { ...d.cli_models[backend], current: model } } } : d))
     await postJSON("/api/backend/model", { backend, model })
+  }
+
+  async function setEffort(backend: string, effort: string) {
+    setData((d) => {
+      if (!d) return d
+      const prev = d.cli_efforts?.[backend] ?? { choices: ["auto"], current: "auto" }
+      return {
+        ...d,
+        cli_efforts: { ...(d.cli_efforts ?? {}), [backend]: { ...prev, current: effort } },
+      }
+    })
+    await postJSON("/api/backend/effort", { backend, effort })
+  }
+
+  async function detectCliModels(backend: string): Promise<CliModelDetectResult> {
+    const r = await postJSON("/api/backend/cli-models/detect", { backend })
+    const res: CliModelDetectResult = await r.json()
+    if (res.ok && res.models?.length) {
+      setData((d) => (
+        d
+          ? {
+              ...d,
+              cli_models: {
+                ...d.cli_models,
+                [backend]: { ...(d.cli_models[backend] ?? { current: "auto" }), choices: res.models },
+              },
+            }
+          : d
+      ))
+    }
+    return res
   }
 
   async function saveByok(cfg: ByokForm, activateAfter: boolean) {
@@ -115,7 +149,7 @@ export function useBackend(reloadKey = 0) {
     }
   }
 
-  return { data, busy, tests, reload, activate, setModel, saveByok, saveLocalModel, detectLocalModels, runTest, stopTest }
+  return { data, busy, tests, reload, activate, setModel, setEffort, detectCliModels, saveByok, saveLocalModel, detectLocalModels, runTest, stopTest }
 }
 
 // CLI 代理清單（目前支援的本機 CLI）。顯示名與後端 id 對應。
@@ -127,4 +161,10 @@ export const CLI_AGENTS: { id: string; name: string }[] = [
 
 export function modelLabel(m: string | undefined): string {
   return !m || m === "auto" ? "預設" : m
+}
+
+export function cliSummaryLabel(model: string | undefined, effort: string | undefined): string {
+  const m = modelLabel(model)
+  if (!effort || effort === "auto") return m
+  return `${m} · ${effort}`
 }

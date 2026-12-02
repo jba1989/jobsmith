@@ -1155,9 +1155,13 @@ def test_get_backend_includes_byok_and_cli_models():
     assert all("kind" in o for o in d["options"])          # 帶後端類型
     assert next(o for o in d["options"] if o["id"] == "ollama")["kind"] == "local"
     assert d["cli_models"]["claude_cli"]["current"] == "auto"
-    assert d["cli_models"]["claude_cli"]["choices"] == ["auto"]
-    assert d["cli_models"]["codex_cli"]["choices"] == ["auto"]
-    assert d["cli_models"]["agy_cli"]["choices"] == ["auto"]
+    assert "sonnet" in d["cli_models"]["claude_cli"]["choices"]
+    assert "gpt-5-codex" in d["cli_models"]["codex_cli"]["choices"]
+    assert "gemini-4-hydrogen" in d["cli_models"]["agy_cli"]["choices"]
+    assert "gemini-4-hydrogen-medium" not in d["cli_models"]["agy_cli"]["choices"]
+    assert d["cli_efforts"]["agy_cli"]["current"] == "auto"
+    assert d["cli_efforts"]["agy_cli"]["choices"] == ["auto", "low", "medium", "high", "xhigh", "max"]
+    assert d["cli_efforts"]["codex_cli"]["choices"] == ["auto", "low", "medium", "high"]
     assert "has_key" in d["byok"]                          # 不外洩金鑰本身
     assert d["local_models"]["provider"] in {"ollama", "llama_cpp", "custom"}
     assert "api_key" not in d["local_models"]
@@ -1166,14 +1170,52 @@ def test_get_backend_includes_byok_and_cli_models():
 def test_post_backend_model_sets_and_rejects():
     client = TestClient(server_mod.app)
     try:
-        ok = client.post("/api/backend/model", json={"backend": "claude_cli", "model": "auto"})
-        assert ok.status_code == 200 and ok.json()["model"] == "auto"
-        invalid_model = client.post("/api/backend/model", json={"backend": "claude_cli", "model": "sonnet"})
-        assert invalid_model.status_code == 400             # 不硬編碼列出未偵測模型
+        ok = client.post("/api/backend/model", json={"backend": "claude_cli", "model": "sonnet"})
+        assert ok.status_code == 200 and ok.json()["model"] == "sonnet"
+        invalid_model = client.post("/api/backend/model", json={"backend": "claude_cli", "model": "nonexistent"})
+        assert invalid_model.status_code == 400
         bad = client.post("/api/backend/model", json={"backend": "anthropic", "model": "x"})
         assert bad.status_code == 400                      # 非 CLI 後端不可選模型
     finally:
         client.post("/api/backend/model", json={"backend": "claude_cli", "model": "auto"})
+
+
+def test_post_backend_effort_sets_and_rejects():
+    client = TestClient(server_mod.app)
+    try:
+        ok = client.post("/api/backend/effort", json={"backend": "agy_cli", "effort": "high"})
+        assert ok.status_code == 200 and ok.json()["effort"] == "high"
+        invalid_effort = client.post("/api/backend/effort", json={"backend": "agy_cli", "effort": "ultra"})
+        assert invalid_effort.status_code == 400
+        bad = client.post("/api/backend/effort", json={"backend": "anthropic", "effort": "low"})
+        assert bad.status_code == 400
+    finally:
+        client.post("/api/backend/effort", json={"backend": "agy_cli", "effort": "auto"})
+
+
+def test_post_detect_agy_models(monkeypatch):
+    from types import SimpleNamespace
+    import app.llm_cli as llm_cli_mod
+
+    monkeypatch.setattr(llm_cli_mod, "_find_cli", lambda exe, env: "/usr/local/bin/agy")
+    monkeypatch.setattr(
+        llm_cli_mod,
+        "_run_process",
+        lambda args, timeout=30: SimpleNamespace(
+            returncode=0,
+            stdout="\r⠋ Fetching available models...\ngemini-4-neon-high  Gemini 4 Neon (High)\ngemini-4-neon-low  Gemini 4 Neon (Low)\nclaude-sonnet-5-5-medium  Claude Sonnet 5.5\n",
+            stderr="",
+        ),
+    )
+    client = TestClient(server_mod.app)
+    try:
+        r = client.post("/api/backend/cli-models/detect", json={"backend": "agy_cli"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is True
+        assert body["models"] == ["auto", "gemini-4-neon", "claude-sonnet-5-5"]
+    finally:
+        server_mod.settings._cli_model_choices_override.pop("agy_cli", None)
 
 
 def test_post_backend_byok_saves(monkeypatch):

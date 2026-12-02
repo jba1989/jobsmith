@@ -1271,13 +1271,17 @@ def _backend_option(b: str) -> dict:
 
 @app.get("/api/backend")
 def get_backend():
-    """目前作用中的 LLM 後端、可選清單（含 CLI 版本）、各 CLI 模型選項、BYOK 設定狀態。"""
+    """目前作用中的 LLM 後端、可選清單（含 CLI 版本）、各 CLI 模型與 effort 選項、BYOK 設定狀態。"""
     return {
         "current": settings.current_backend(),
         "options": [_backend_option(b) for b in settings.SUPPORTED_BACKENDS],
         "cli_models": {
-            b: {"choices": settings.CLI_MODEL_CHOICES[b], "current": settings.cli_model(b)}
+            b: {"choices": settings.cli_model_choices(b), "current": settings.cli_model(b)}
             for b in settings.CLI_MODEL_CHOICES
+        },
+        "cli_efforts": {
+            b: {"choices": settings.CLI_EFFORT_CHOICES[b], "current": settings.cli_effort(b)}
+            for b in settings.CLI_EFFORT_CHOICES
         },
         "byok": settings.byok_public(),
         "local_models": settings.local_model_public(),
@@ -1307,13 +1311,74 @@ class CliModelBody(BaseModel):
 
 @app.post("/api/backend/model")
 def post_backend_model(body: CliModelBody):
-    """設定某本機 CLI 後端的模型策略；目前只允許 'auto'，避免列出未偵測的假模型。"""
+    """設定某本機 CLI 後端的模型。"""
     try:
         settings.set_cli_model(body.backend, body.model)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     mark_backend_unverified(body.backend)  # 換模型 → 下次搜尋重新功能性探測
     return {"backend": body.backend, "model": settings.cli_model(body.backend)}
+
+
+class CliEffortBody(BaseModel):
+    backend: str
+    effort: str
+
+
+@app.post("/api/backend/effort")
+def post_backend_effort(body: CliEffortBody):
+    """設定某本機 CLI 後端的 effort。"""
+    try:
+        settings.set_cli_effort(body.backend, body.effort)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    mark_backend_unverified(body.backend)
+    return {"backend": body.backend, "effort": settings.cli_effort(body.backend)}
+
+
+class CliDetectBody(BaseModel):
+    backend: str
+
+
+def _parse_agy_models_output(raw: str) -> list[str]:
+    """從 `agy models` 標準輸出擷取基礎模型 ID 清單（去除尾端 effort 後綴並去重）。"""
+    models: list[str] = []
+    for line in (raw or "").replace("\r", "\n").splitlines():
+        text = line.strip()
+        if not text or "Fetching available models" in text:
+            continue
+        token = text.split()[0]
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", token):
+            base = re.sub(r"-(?:low|medium|high|xhigh|max)$", "", token)
+            if base and base not in models:
+                models.append(base)
+    return models
+
+
+@app.post("/api/backend/cli-models/detect")
+def post_detect_cli_models(body: CliDetectBody):
+    """偵測本機 CLI 後端可用模型清單（目前支援 agy_cli 執行 `agy models`）。"""
+    if body.backend not in settings.CLI_MODEL_CHOICES:
+        return JSONResponse({"ok": False, "models": [], "message": f"非 CLI 後端：{body.backend}"}, status_code=400)
+    if body.backend != "agy_cli":
+        models = settings.cli_model_choices(body.backend)
+        return {"ok": True, "models": models, "message": f"已載入 {len(models)} 個選項"}
+    from app.llm_cli import _find_cli, _run_process
+    exe = _find_cli("agy", "AGY_CLI_PATH")
+    if not exe:
+        return {"ok": False, "models": settings.cli_model_choices("agy_cli"), "message": "找不到 agy CLI"}
+    try:
+        proc = _run_process([exe, "models"], timeout=30)
+    except Exception as exc:
+        return {"ok": False, "models": settings.cli_model_choices("agy_cli"), "message": f"偵測失敗：{exc}"}
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()[:200]
+        return {"ok": False, "models": settings.cli_model_choices("agy_cli"), "message": f"agy models 失敗：{err}"}
+    detected = _parse_agy_models_output(proc.stdout or "")
+    if not detected:
+        return {"ok": False, "models": settings.cli_model_choices("agy_cli"), "message": "未偵測到可用模型"}
+    updated = settings.set_cli_model_choices("agy_cli", detected)
+    return {"ok": True, "models": updated, "message": f"偵測到 {len(detected)} 個模型"}
 
 
 class ByokBody(BaseModel):
@@ -1457,11 +1522,12 @@ def _probe_codex() -> str:
 def _probe_agy() -> str:
     from app.llm_cli import _run_agy
     choice = settings.cli_model("agy_cli")
+    effort = settings.cli_effort("agy_cli")
     return _run_agy(
         _PROBE_PROMPT,
         None if choice == "auto" else choice,
         timeout=_PROBE_TIMEOUT,
-        effort="low",
+        effort="low" if effort == "auto" else effort,
     )
 
 
@@ -1520,7 +1586,7 @@ _backend_live_at: dict[str, float] = {}
 def _backend_signature(name: str) -> str:
     """後端 + 影響連線的設定（模型/端點）組成快取鍵；任一改變就重新探測。"""
     if name in ("claude_cli", "codex_cli", "agy_cli"):
-        return f"{name}:{settings.cli_model(name)}"
+        return f"{name}:{settings.cli_model(name)}|{settings.cli_effort(name)}"
     if name == "ollama":
         return (
             f"ollama:{settings.local_model_provider()}|"

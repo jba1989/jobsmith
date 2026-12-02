@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { useBackend, CLI_AGENTS, modelLabel } from "../lib/useBackend"
+import { useBackend, CLI_AGENTS, cliSummaryLabel } from "../lib/useBackend"
+import { CliStrategyFields } from "./CliStrategyFields"
 import { ExecutionSettings } from "./ExecutionSettings"
 import {
   LOCAL_MODEL_PROVIDERS,
@@ -56,7 +57,7 @@ export function BackendSelector({ refreshKey = 0 }: { refreshKey?: number }) {
     ? `自備 Key · ${d.byok.model || "未設定"}`
     : cur?.kind === "local"
       ? `本機模型 · ${localProviderLabel(d.local_models.provider)} · ${d.local_models.model || "未設定"}`
-      : `本機 CLI · ${CLI_AGENTS.find((a) => a.id === d.current)?.name || cur?.label || "—"} · ${modelLabel(d.cli_models[d.current]?.current)}`
+      : `本機 CLI · ${CLI_AGENTS.find((a) => a.id === d.current)?.name || cur?.label || "—"} · ${cliSummaryLabel(d.cli_models[d.current]?.current, d.cli_efforts?.[d.current]?.current)}`
 
   async function detectLocalModels() {
     setLocalDetect("loading")
@@ -122,13 +123,16 @@ export function BackendSelector({ refreshKey = 0 }: { refreshKey?: number }) {
                 </div>
                 <p className="text-xs font-medium text-slate-400 mb-1.5">模型策略</p>
                 {activeCli ? (
-                  <select value={d.cli_models[activeCli]?.current || "auto"} disabled={be.busy}
-                    onChange={(e) => be.setModel(activeCli, e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50">
-                    {(d.cli_models[activeCli]?.choices || ["auto"]).map((c) => (
-                      <option key={c} value={c}>{c === "auto" ? "預設策略" : c}</option>
-                    ))}
-                  </select>
+                  <CliStrategyFields
+                    backend={activeCli}
+                    cliModel={d.cli_models[activeCli]}
+                    cliEffort={d.cli_efforts?.[activeCli]}
+                    busy={be.busy}
+                    onModelChange={be.setModel}
+                    onEffortChange={be.setEffort}
+                    onDetectModels={be.detectCliModels}
+                    compact
+                  />
                 ) : (
                   <p className="text-xs text-slate-400">先選一個 CLI 代理。</p>
                 )}
