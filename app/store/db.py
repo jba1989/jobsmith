@@ -50,8 +50,14 @@ def _init(conn: sqlite3.Connection) -> None:
 def get_conn() -> sqlite3.Connection:
     global _conn
     if _conn is None:
-        _conn = sqlite3.connect(_db_path(), check_same_thread=False)
+        db_path = _db_path()
+        if db_path != ":memory:":
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        _conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30.0)
         _conn.row_factory = sqlite3.Row
+        if db_path != ":memory:":
+            _conn.execute("PRAGMA journal_mode=WAL")
+            _conn.execute("PRAGMA busy_timeout=5000")
         _init(_conn)
     return _conn
 
