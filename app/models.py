@@ -105,13 +105,48 @@ class CompanyBrief(BaseModel):
     note: str | None = Field(default=None, description="降級原因/提醒（如未設搜尋金鑰）")
 
 
+class ResumeHeader(BaseModel):
+    """履歷置中表頭（對齊 Resume PDF Style Guide）。"""
+    name: str = ""
+    tagline: str = Field(default="", description="職稱與核心定位副標，例如 Senior Software Engineer | Backend | ...")
+    contact: str = Field(default="", description="單行聯絡資訊，例如 Taiwan | Email | GitHub")
+
+
+class SkillGroup(BaseModel):
+    """依領域分類的技術能力。"""
+    category: str = Field(description="技能分類名稱，如 Backend & APIs、Databases、Infrastructure")
+    items: list[str] = Field(default_factory=list)
+
+
+class ExperienceSection(BaseModel):
+    """依公司／職務分組的經歷區塊。"""
+    company: str
+    role: str = ""
+    period: str = ""
+    location: str = ""
+    summary: str = ""
+    bullets: list[str] = Field(default_factory=list, description="Impact-first 成果條列")
+
+
+class ProjectSection(BaseModel):
+    """獨立專案／AI 專案區塊。"""
+    name: str
+    bullets: list[str] = Field(default_factory=list)
+
+
 class TailoredResume(BaseModel):
-    """③ 針對單一職缺客製的履歷。"""
+    """③ 針對單一職缺客製的履歷（含完整排版結構與向下相容摘要欄位）。"""
     summary: str = Field(description="針對此職缺的定位句")
-    bullets: list[str] = Field(default_factory=list, description="改寫後的經歷條列")
+    bullets: list[str] = Field(default_factory=list, description="改寫後的經歷條列（與 experience_sections 同步摘要）")
     ats_keywords_hit: list[str] = Field(default_factory=list)
     ats_keywords_missing: list[str] = Field(default_factory=list)
     notes: str | None = None
+    header: ResumeHeader | None = None
+    summary_paragraphs: list[str] = Field(default_factory=list, description="完整專業摘要段落（2–3 段）")
+    skill_groups: list[SkillGroup] = Field(default_factory=list, description="依領域分類的 CORE SKILLS")
+    experience_sections: list[ExperienceSection] = Field(default_factory=list, description="依公司分組的 PROFESSIONAL EXPERIENCE")
+    projects: list[ProjectSection] = Field(default_factory=list, description="SELECTED PROJECT / SELECTED AI PROJECT（選填）")
+    education: list[str] = Field(default_factory=list, description="EDUCATION 學歷清單")
 
 
 class CoverLetter(BaseModel):

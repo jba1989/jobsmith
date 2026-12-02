@@ -32,9 +32,28 @@ export interface CompanyBrief {
   interview_reviews?: string | null; red_flags: string[]; recent_news: string[];
   sources: string[]; data_limited: boolean; note?: string | null;
 }
+export interface ResumeHeader {
+  name: string; tagline?: string; contact?: string;
+}
+export interface SkillGroup {
+  category: string; items: string[];
+}
+export interface ExperienceSection {
+  company: string; role?: string; period?: string; location?: string;
+  summary?: string; bullets: string[];
+}
+export interface ProjectSection {
+  name: string; bullets: string[];
+}
 export interface TailoredResume {
   summary: string; bullets: string[]; ats_keywords_hit: string[];
   ats_keywords_missing: string[]; notes?: string | null;
+  header?: ResumeHeader | null;
+  summary_paragraphs?: string[];
+  skill_groups?: SkillGroup[];
+  experience_sections?: ExperienceSection[];
+  projects?: ProjectSection[];
+  education?: string[];
 }
 export interface CoverLetter {
   subject?: string | null; body: string; company_facts_used: string[];

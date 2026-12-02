@@ -9,7 +9,7 @@ import {
   MatchCard, CompanyCard, ResumeDoc, CoverLetterDoc, InterviewKitDoc, CritiqueCard,
 } from "../components/pipeline/Documents"
 import {
-  Archive, Trash2, ArrowLeft, FileDown, Printer, Workflow, MessagesSquare, CircleCheck, Loader2,
+  Archive, Trash2, ArrowLeft, FileDown, Workflow, MessagesSquare, CircleCheck, Loader2,
   AlertTriangle, XCircle,
 } from "../ui/icons"
 
@@ -94,22 +94,22 @@ export function HistoryView(
     refresh()
   }
 
-  async function downloadDocx(pkg: PipelineState) {
+  async function downloadExport(url: string, pkg: PipelineState, filename: string) {
     const r = pkg.tailored_resume, c = pkg.cover_letter, k = pkg.interview_kit
     const body = {
       job_title: pkg.parsed_job?.title || "求職投遞包",
       company: pkg.parsed_job?.company || pkg.company_brief?.company || "",
-      resume: r ? { summary: r.summary, bullets: r.bullets, ats_keywords_hit: r.ats_keywords_hit } : undefined,
+      resume: r || undefined,
       cover_letter: c ? { subject: c.subject, body: c.body } : undefined,
       interview: k || undefined,
     }
-    const resp = await fetch("/api/export/docx", {
+    const resp = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     })
     if (!resp.ok) return
     const blob = await resp.blob()
     const a = document.createElement("a")
-    a.href = URL.createObjectURL(blob); a.download = "投遞包.docx"; a.click(); URL.revokeObjectURL(a.href)
+    a.href = URL.createObjectURL(blob); a.download = filename; a.click(); URL.revokeObjectURL(a.href)
   }
 
   // ---- 詳情檢視 ----
@@ -137,8 +137,8 @@ export function HistoryView(
             onClick={() => onReopen(detail.jd_text || "", detail.profile ?? null)}>重新開啟到工作台</Button>
           <Button variant="secondary" icon={MessagesSquare}
             onClick={() => onInterview(detail.jd_text || "", detail.profile ?? null)}>用這份做面試模擬</Button>
-          {hasDocs && <Button variant="secondary" icon={FileDown} onClick={() => downloadDocx(p)}>下載 Word</Button>}
-          {hasDocs && <Button variant="secondary" icon={Printer} onClick={() => window.print()}>列印 / 匯出 PDF</Button>}
+          {hasDocs && <Button variant="secondary" icon={FileDown} onClick={() => downloadExport("/api/export/markdown", p, "CL-Resume.md")}>匯出 Markdown (.md)</Button>}
+          {p.tailored_resume && <Button variant="secondary" icon={FileDown} onClick={() => downloadExport("/api/export/pdf", p, "CL-Resume.pdf")}>匯出 PDF (.pdf)</Button>}
         </div>
         <div className="space-y-4">
           {stopped && (

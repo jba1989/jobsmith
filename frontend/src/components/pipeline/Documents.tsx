@@ -96,6 +96,93 @@ export function CompanyCard({ c }: { c: CompanyBrief }) {
   )
 }
 
+function StructuredResumeSheet({ r }: { r: TailoredResume }) {
+  const summaries = (r.summary_paragraphs && r.summary_paragraphs.length > 0)
+    ? r.summary_paragraphs
+    : (r.summary ? [r.summary] : [])
+  const skillGroups = r.skill_groups || []
+  const experiences = r.experience_sections || []
+  const projects = r.projects || []
+  const education = r.education || []
+  return (
+    <div className="resume-sheet rounded-lg border border-slate-200 p-6">
+      {r.header?.name && <h2 className="resume-sheet-name">{r.header.name}</h2>}
+      {r.header?.tagline && <p className="resume-sheet-tagline">{r.header.tagline}</p>}
+      {r.header?.contact && <p className="resume-sheet-contact">{r.header.contact}</p>}
+
+      {summaries.length > 0 && (
+        <section>
+          <h3 className="resume-sheet-section">SUMMARY</h3>
+          <div className="space-y-2">
+            {summaries.map((p, i) => <p key={i} className="resume-sheet-body">{p}</p>)}
+          </div>
+        </section>
+      )}
+
+      {skillGroups.length > 0 && (
+        <section>
+          <h3 className="resume-sheet-section">CORE SKILLS</h3>
+          <ul className="resume-sheet-bullets">
+            {skillGroups.map((g, i) => (
+              <li key={i}>
+                {g.category && <strong>{g.category}: </strong>}
+                {g.items.join(", ")}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {experiences.length > 0 && (
+        <section>
+          <h3 className="resume-sheet-section">PROFESSIONAL EXPERIENCE</h3>
+          {experiences.map((exp, i) => {
+            const title = [exp.company, exp.role].filter(Boolean).join(" — ")
+            const meta = [exp.period, exp.location].filter(Boolean).join(" | ")
+            return (
+              <div key={i} className="avoid-break">
+                {title && <h4 className="resume-sheet-role">{title}</h4>}
+                {meta && <p className="resume-sheet-meta">{meta}</p>}
+                {exp.summary && <p className="resume-sheet-body mb-1">{exp.summary}</p>}
+                {exp.bullets.length > 0 && (
+                  <ul className="resume-sheet-bullets">
+                    {exp.bullets.map((b, j) => <li key={j}>{b}</li>)}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
+        </section>
+      )}
+
+      {projects.length > 0 && (
+        <section>
+          <h3 className="resume-sheet-section">SELECTED PROJECT</h3>
+          {projects.map((proj, i) => (
+            <div key={i} className="avoid-break">
+              {proj.name && <h4 className="resume-sheet-role">{proj.name}</h4>}
+              {proj.bullets.length > 0 && (
+                <ul className="resume-sheet-bullets">
+                  {proj.bullets.map((b, j) => <li key={j}>{b}</li>)}
+                </ul>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {education.length > 0 && (
+        <section className="avoid-break">
+          <h3 className="resume-sheet-section">EDUCATION</h3>
+          <ul className="resume-sheet-bullets">
+            {education.map((edu, i) => <li key={i}>{edu}</li>)}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
+}
+
 export function ResumeDoc(
   { r, summary, bullets, onSummary, onBullets }:
   {
@@ -110,6 +197,10 @@ export function ResumeDoc(
   const blistText = bullets ?? r.bullets.join("\n")
   const blist = blistText.split("\n").filter((b) => b.trim())
   const editable = Boolean(onSummary || onBullets)  // 工作台給 handler → 可編輯；歷史檢視沒給 → 唯讀
+  const hasStructured = Boolean(
+    r.header || r.summary_paragraphs?.length || r.skill_groups?.length
+    || r.experience_sections?.length || r.projects?.length || r.education?.length,
+  )
   return (
     <Section icon={FileText} title="客製履歷">
       {/* 螢幕：直接可編輯（不需切換按鈕） */}
@@ -123,14 +214,24 @@ export function ResumeDoc(
       )}
       {/* 唯讀排版：列印時用（可編輯時），或歷史檢視時直接顯示 */}
       <div className={editable ? "hidden print:block" : ""}>
-        <p className="text-sm font-medium mb-2 text-slate-800">{sum}</p>
-        <ul className="list-disc pl-5 text-sm space-y-1 text-slate-700">
-          {blist.map((b, i) => <li key={i}>{b}</li>)}
-        </ul>
+        {hasStructured ? (
+          <StructuredResumeSheet r={r} />
+        ) : (
+          <>
+            <p className="text-sm font-medium mb-2 text-slate-800">{sum}</p>
+            <ul className="list-disc pl-5 text-sm space-y-1 text-slate-700">
+              {blist.map((b, i) => <li key={i}>{b}</li>)}
+            </ul>
+          </>
+        )}
       </div>
-      {r.ats_keywords_hit.length > 0 && (<><Label>ATS 命中</Label><Tags items={r.ats_keywords_hit} tone="emerald" /></>)}
-      {r.ats_keywords_missing.length > 0 && (<><Label>ATS 尚缺</Label><Tags items={r.ats_keywords_missing} tone="amber" /></>)}
-      {r.notes && <p className="text-xs text-slate-500 mt-3">{r.notes}</p>}
+      {r.ats_keywords_hit.length > 0 && (
+        <div className="no-print"><Label>ATS 命中</Label><Tags items={r.ats_keywords_hit} tone="emerald" /></div>
+      )}
+      {r.ats_keywords_missing.length > 0 && (
+        <div className="no-print"><Label>ATS 尚缺</Label><Tags items={r.ats_keywords_missing} tone="amber" /></div>
+      )}
+      {r.notes && <p className="no-print text-xs text-slate-500 mt-3">{r.notes}</p>}
     </Section>
   )
 }
