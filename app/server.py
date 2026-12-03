@@ -1188,19 +1188,153 @@ def sample():
 
 class JDFetchBody(BaseModel):
     url: str
+    company: str = ""
+    format_jd: bool = True
+
+
+class CompanyResearchBody(BaseModel):
+    company: str
+
+
+_JD_FETCH_SEM = threading.BoundedSemaphore(2)
+_COMPANY_RESEARCH_SEM = threading.BoundedSemaphore(2)
+_HOST_COOLDOWN: dict[str, float] = {}
+_HOST_COOLDOWN_LOCK = threading.Lock()
+_COOLDOWN_SECONDS = 15.0
 
 
 @app.post("/api/jd/fetch")
 def jd_fetch_endpoint(body: JDFetchBody):
-    """貼職缺網址 → 抽取 JD 文字（104 走官方 content API，其餘走通用 HTML 抽取）。"""
+    """貼職缺網址／展開職缺卡片 → 抽取完整 JD 與公司簡介（具 SQLite 快取與併發限流）。"""
+    from urllib.parse import urlparse
     from app.intake.jd_fetch import JDFetchError, fetch_jd
+    from app.intake.jd_formatter import clean_jd_text, format_jd_structured
+    from app.store import job_cache
+
+    url = (body.url or "").strip()
+    cached = job_cache.get_cached_job(url)
+    if cached is not None:
+        company_info = cached.get("company_info")
+        if not company_info:
+            comp_name = cached.get("company") or body.company
+            if comp_name:
+                company_info = job_cache.get_cached_company(
+                    job_cache.normalize_company_key(comp_name, "source")
+                )
+        structured_jd = cached.get("structured_jd")
+        if body.format_jd and structured_jd is None and cached.get("text"):
+            structured_jd = format_jd_structured(cached["text"])
+            job_cache.save_cached_job(
+                url,
+                source=cached["source"],
+                title=cached["title"],
+                company=cached["company"],
+                jd_text=cached["text"],
+                company_info=company_info,
+                structured_jd=structured_jd,
+            )
+        return {
+            "title": cached["title"],
+            "company": cached["company"],
+            "text": clean_jd_text(cached["text"]),
+            "source": cached["source"],
+            "company_info": company_info,
+            "structured_jd": structured_jd,
+            "cached": True,
+        }
+
+    host = (urlparse(url).hostname or "").lower()
+    if host:
+        with _HOST_COOLDOWN_LOCK:
+            until = _HOST_COOLDOWN.get(host, 0.0)
+        if time.time() < until:
+            return JSONResponse(
+                {"error": "來源網站暫時限制讀取，請稍後再試或點「看原職缺」。", "rate_limited": True},
+                status_code=429,
+            )
+
+    comp_key = job_cache.normalize_company_key(body.company, "source") if body.company else ""
+    cached_company = job_cache.get_cached_company(comp_key) if comp_key else None
+
+    if not _JD_FETCH_SEM.acquire(timeout=5):
+        return JSONResponse(
+            {"error": "目前同時查詢人數較多，請稍後再試。", "rate_limited": True},
+            status_code=429,
+        )
     try:
-        res = fetch_jd(body.url)
+        res = fetch_jd(url, include_company=(cached_company is None))
     except JDFetchError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
+        if getattr(e, "rate_limited", False) and host:
+            with _HOST_COOLDOWN_LOCK:
+                _HOST_COOLDOWN[host] = time.time() + _COOLDOWN_SECONDS
+            return JSONResponse({"error": str(e), "rate_limited": True}, status_code=429)
+        return JSONResponse({"error": str(e), "rate_limited": False}, status_code=400)
     except Exception:
-        return JSONResponse({"error": "抓取失敗，請改貼 JD 文字。"}, status_code=400)
-    return {"title": res.title, "company": res.company, "text": res.text, "source": res.source}
+        return JSONResponse({"error": "抓取失敗，請改貼 JD 文字。", "rate_limited": False}, status_code=400)
+    finally:
+        _JD_FETCH_SEM.release()
+
+    clean_text = clean_jd_text(res.text)
+    structured_jd = format_jd_structured(clean_text, use_llm=False) if body.format_jd else None
+    company_name = res.company or body.company
+    company_info = res.company_info or cached_company
+    if res.company_info and company_name:
+        job_cache.save_cached_company(
+            job_cache.normalize_company_key(company_name, "source"),
+            company_name,
+            res.company_info,
+        )
+    job_cache.save_cached_job(
+        url,
+        source=res.source,
+        title=res.title,
+        company=company_name,
+        jd_text=clean_text,
+        company_info=company_info,
+        structured_jd=structured_jd,
+    )
+    return {
+        "title": res.title,
+        "company": company_name,
+        "text": clean_text,
+        "source": res.source,
+        "company_info": company_info,
+        "structured_jd": structured_jd,
+        "cached": False,
+    }
+
+
+@app.post("/api/company/research")
+def company_research_endpoint(body: CompanyResearchBody):
+    """按需執行 AI 公司情報查證（具 SQLite 快取與併發限制）。"""
+    from app.agents.company import research_company
+    from app.store import job_cache
+
+    company = (body.company or "").strip()
+    if not company:
+        return JSONResponse({"error": "請提供公司名稱。"}, status_code=400)
+
+    key = job_cache.normalize_company_key(company, "research")
+    cached = job_cache.get_cached_company(key)
+    if cached is not None:
+        return {"brief": cached, "cached": True}
+
+    if not _COMPANY_RESEARCH_SEM.acquire(timeout=5):
+        return JSONResponse(
+            {"error": "目前公司情報查證人數較多，請稍後再試。", "rate_limited": True},
+            status_code=429,
+        )
+    try:
+        brief = research_company(company)
+    except Exception:
+        return JSONResponse({"error": "公司情報查證失敗，請稍後再試。"}, status_code=500)
+    finally:
+        _COMPANY_RESEARCH_SEM.release()
+
+    payload = brief.model_dump()
+    if not brief.data_limited:
+        job_cache.save_cached_company(key, company, payload)
+    return {"brief": payload, "cached": False}
 
 
 _DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

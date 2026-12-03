@@ -104,6 +104,33 @@ class CompanyBrief(BaseModel):
     data_limited: bool = Field(default=False, description="查無足夠公開資料時為 True")
     note: str | None = Field(default=None, description="降級原因/提醒（如未設搜尋金鑰）")
 
+    @field_validator(
+        "company", "size", "industry", "funding", "salary_range",
+        "culture_summary", "interview_reviews", "note",
+        mode="before",
+    )
+    @classmethod
+    def _sanitize_brief_strs(cls, v):
+        if v is None:
+            return None
+        from app.intake.jd_formatter import sanitize_text
+        return sanitize_text(coerce_str(v), max_len=1000)
+
+    @field_validator("benefits", "red_flags", "recent_news", mode="before")
+    @classmethod
+    def _sanitize_brief_lists(cls, v):
+        from app.intake.jd_formatter import sanitize_text
+        return [
+            s for s in (sanitize_text(str(x), max_len=400).replace("\n", " ").strip() for x in coerce_str_list(v))
+            if s
+        ][:20]
+
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _sanitize_brief_sources(cls, v):
+        from app.intake.jd_formatter import sanitize_http_urls
+        return sanitize_http_urls(v)
+
 
 class TailoredResume(BaseModel):
     """③ 針對單一職缺客製的履歷。"""

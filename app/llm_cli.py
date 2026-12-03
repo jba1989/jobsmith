@@ -31,6 +31,31 @@ _TIMEOUT = 300
 # 非 Windows 取 0（無作用）。
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+_SENSITIVE_ENV_VARS = frozenset({
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "TAVILY_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "COPILOT_APP_DB",
+})
+_SENSITIVE_ENV_SUFFIXES = ("_API_KEY", "_AUTH_TOKEN", "_SECRET_KEY", "_SESSION_SECRET", "_PASSWORD")
+
+
+def _isolated_research_env(env: dict[str, str]) -> dict[str, str]:
+    """移除敏感金鑰與資料庫路徑環境變數，避免外部網頁透過 prompt injection 讀取憑證。"""
+    return {
+        k: v
+        for k, v in env.items()
+        if k not in _SENSITIVE_ENV_VARS and not k.upper().endswith(_SENSITIVE_ENV_SUFFIXES)
+    }
+
 
 def _cli_search_paths(name: str) -> list[Path]:
     """常見的 per-user CLI 安裝位置（npm / .local / bun / homebrew）。
@@ -117,6 +142,7 @@ def _run_process(
     env: dict[str, str],
     timeout: int,
     stdin_text: str | None = None,
+    cwd: str | None = None,
 ):
     """Run a CLI subprocess while honoring cooperative task cancellation."""
     check_cancelled()
@@ -128,6 +154,7 @@ def _run_process(
         text=True,
         encoding="utf-8",
         env=env,
+        cwd=cwd,
         creationflags=_NO_WINDOW,
     )
     if stdin_text is not None and proc.stdin is not None:
@@ -296,7 +323,7 @@ _RESEARCH_TIMEOUT = 420  # 上網查證多輪，timeout 放寬
 
 
 def _run_claude(prompt: str, model: str, allowed_tools: list[str] | None = None,
-                timeout: int = _TIMEOUT) -> str:
+                timeout: int = _TIMEOUT, isolated: bool = False) -> str:
     """呼叫 `claude -p`（訂閱），回傳模型文字。移除 ANTHROPIC_API_KEY 以走訂閱登入。
 
     allowed_tools 非空時同時限制「可見」與「免確認」工具，並隔離本機設定、MCP 與
@@ -307,6 +334,8 @@ def _run_claude(prompt: str, model: str, allowed_tools: list[str] | None = None,
         raise RuntimeError("找不到 claude CLI，請確認已安裝並在 PATH。")
     env = {k: v for k, v in os.environ.items()
            if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    if isolated:
+        env = _isolated_research_env(env)
     env = _prepend_cli_dir_to_path(env, exe)
     args = [exe, "-p", _safe_arg(prompt), "--output-format", "json", "--model", model]
     if allowed_tools:
@@ -319,7 +348,11 @@ def _run_claude(prompt: str, model: str, allowed_tools: list[str] | None = None,
             "--allowedTools",
             *tools,
         ]
-    proc = _run_process(args, env=env, timeout=timeout)
+    if isolated:
+        with tempfile.TemporaryDirectory(prefix="jobsmith_research_") as td:
+            proc = _run_process(args, env=env, timeout=timeout, cwd=td)
+    else:
+        proc = _run_process(args, env=env, timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(f"claude CLI 失敗（rc={proc.returncode}）：{(proc.stderr or '')[:300]}")
     try:
@@ -337,10 +370,12 @@ def _run_claude(prompt: str, model: str, allowed_tools: list[str] | None = None,
 
 
 def run_claude_structured_research(schema, messages, model: str):
-    """用 WebSearch/WebFetch 上網查證 + 結構化輸出（claude_cli 專用，供公司情報 agent）。"""
+    """用 WebSearch/WebFetch 上網查證 + 空暫存目錄 + 環境變數隔離（claude_cli 專用）。"""
     return _structured_loop(
         lambda prompt: _run_claude(prompt, model,
-                                   allowed_tools=CLAUDE_RESEARCH_TOOLS, timeout=_RESEARCH_TIMEOUT),
+                                   allowed_tools=CLAUDE_RESEARCH_TOOLS,
+                                   timeout=_RESEARCH_TIMEOUT,
+                                   isolated=True),
         schema, messages, "Claude Code CLI",
     )
 
@@ -424,7 +459,8 @@ class ClaudeCLIChat:
 # Codex CLI（codex exec）
 # ---------------------------------------------------------------------------
 
-def _run_codex(prompt: str, timeout: int = _TIMEOUT, extra_args: list[str] | None = None) -> str:
+def _run_codex(prompt: str, timeout: int = _TIMEOUT, extra_args: list[str] | None = None,
+               isolated: bool = False) -> str:
     """呼叫 `codex exec`（訂閱），以 --output-last-message 取模型最終訊息。
 
     結構化輸出靠 prompt 內的 JSON Schema 指示 + 上層解析/重試（與 claude_cli 一致），
@@ -438,13 +474,21 @@ def _run_codex(prompt: str, timeout: int = _TIMEOUT, extra_args: list[str] | Non
     if not exe:
         raise RuntimeError("找不到 codex CLI，請確認已安裝並在 PATH。")
     env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
+    if isolated:
+        env = _isolated_research_env(env)
     env = _prepend_cli_dir_to_path(env, exe)
     with tempfile.TemporaryDirectory() as td:
         out_file = Path(td) / "last.txt"
         # -o 為 --output-last-message 短旗標：把模型最終訊息寫入檔案，避免混入 agent log
         args = [exe, "exec", "--skip-git-repo-check", "-s", "read-only",
                 "-o", str(out_file), *(extra_args or []), "-"]
-        proc = _run_process(args, env=env, timeout=timeout, stdin_text=_safe_arg(prompt))
+        proc = _run_process(
+            args,
+            env=env,
+            timeout=timeout,
+            stdin_text=_safe_arg(prompt),
+            cwd=td if isolated else None,
+        )
         if proc.returncode != 0:
             raise RuntimeError(
                 f"codex CLI 失敗（rc={proc.returncode}）：{(proc.stderr or '')[:300]}"
@@ -455,15 +499,27 @@ def _run_codex(prompt: str, timeout: int = _TIMEOUT, extra_args: list[str] | Non
 
 
 class _CodexStructured:
-    def __init__(self, schema, extra_args=None, timeout: int = _TIMEOUT, max_tries: int = _MAX_TRIES):
+    def __init__(self, schema, extra_args=None, timeout: int = _TIMEOUT,
+                 max_tries: int = _MAX_TRIES, isolated: bool = False):
         self._schema = schema
         self._extra = extra_args
         self._timeout = timeout
         self._max_tries = max_tries
+        self._isolated = isolated
 
     def invoke(self, messages):
+        def _run(prompt: str) -> str:
+            if self._isolated:
+                return _run_codex(
+                    prompt,
+                    timeout=self._timeout,
+                    extra_args=self._extra,
+                    isolated=True,
+                )
+            return _run_codex(prompt, timeout=self._timeout, extra_args=self._extra)
+
         return _structured_loop(
-            lambda prompt: _run_codex(prompt, timeout=self._timeout, extra_args=self._extra),
+            _run,
             self._schema,
             messages,
             "Codex CLI",
@@ -485,6 +541,7 @@ class CodexCLIChat:
         effort: str | None = None,
         timeout: int = _TIMEOUT,
         structured_retries: int = _MAX_TRIES,
+        isolated: bool = False,
     ):
         self.tier = tier
         self.max_tokens = max_tokens
@@ -492,6 +549,7 @@ class CodexCLIChat:
         self.effort = effort
         self.timeout = timeout
         self.structured_retries = structured_retries
+        self.isolated = isolated
 
     def _extra(self) -> list[str]:
         effort = self.effort or "low"
@@ -506,11 +564,23 @@ class CodexCLIChat:
             self._extra(),
             timeout=self.timeout,
             max_tries=self.structured_retries,
+            isolated=self.isolated,
         )
 
     def invoke(self, messages):
         system, human = _messages_to_prompt(messages)
-        return _run_codex(_join_prompt(system, human), timeout=self.timeout, extra_args=self._extra())
+        if self.isolated:
+            return _run_codex(
+                _join_prompt(system, human),
+                timeout=self.timeout,
+                extra_args=self._extra(),
+                isolated=True,
+            )
+        return _run_codex(
+            _join_prompt(system, human),
+            timeout=self.timeout,
+            extra_args=self._extra(),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -540,6 +610,7 @@ def _run_agy(
     *,
     timeout: int = _TIMEOUT,
     effort: str | None = None,
+    isolated: bool = False,
 ) -> str:
     """呼叫 `agy -p`（訂閱），以 --output-format json 取模型回覆。"""
     exe = _find_cli("agy", "AGY_CLI_PATH")
@@ -550,6 +621,8 @@ def _run_agy(
         for k, v in os.environ.items()
         if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")
     }
+    if isolated:
+        env = _isolated_research_env(env)
     args = [
         exe,
         "-p",
@@ -559,11 +632,17 @@ def _run_agy(
         "--disable-slash-commands",
         "--dangerously-skip-permissions",
     ]
+    if isolated:
+        args.append("--sandbox")
     if model:
         args += ["--model", model]
     if effort:
         args += ["--effort", effort]
-    proc = _run_process(args, env=env, timeout=timeout)
+    if isolated:
+        with tempfile.TemporaryDirectory(prefix="jobsmith_research_") as td:
+            proc = _run_process(args, env=env, timeout=timeout, cwd=td)
+    else:
+        proc = _run_process(args, env=env, timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(f"agy CLI 失敗（rc={proc.returncode}）：{(proc.stderr or '')[:300]}")
     try:
@@ -596,6 +675,7 @@ class AgyCLIChat:
         effort: str | None = None,
         timeout: int = _TIMEOUT,
         structured_retries: int = _MAX_TRIES,
+        isolated: bool = False,
     ):
         self.tier = tier
         self.max_tokens = max_tokens
@@ -603,6 +683,7 @@ class AgyCLIChat:
         self.effort = effort
         self.timeout = timeout
         self.structured_retries = structured_retries
+        self.isolated = isolated
 
     def _effort(self) -> str | None:
         if self.effort is not None:
@@ -615,9 +696,12 @@ class AgyCLIChat:
 
     def with_structured_output(self, schema):
         effort = self._effort()
+        isolated = self.isolated
         return _CLIStructured(
-            lambda prompt, model, timeout=_TIMEOUT: _run_agy(
-                prompt, model, timeout=timeout, effort=effort
+            lambda prompt, model, timeout=_TIMEOUT: (
+                _run_agy(prompt, model, timeout=timeout, effort=effort, isolated=True)
+                if isolated
+                else _run_agy(prompt, model, timeout=timeout, effort=effort)
             ),
             self.model,
             schema,
@@ -628,6 +712,14 @@ class AgyCLIChat:
 
     def invoke(self, messages):
         system, human = _messages_to_prompt(messages)
+        if self.isolated:
+            return _run_agy(
+                _join_prompt(system, human),
+                self.model,
+                timeout=self.timeout,
+                effort=self._effort(),
+                isolated=True,
+            )
         return _run_agy(
             _join_prompt(system, human),
             self.model,

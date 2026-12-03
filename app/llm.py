@@ -153,11 +153,35 @@ def get_llm(
 
 
 def research_structured(schema, messages, tier: str = "standard"):
-    """若當前後端有內建上網工具（目前為 claude_cli 的 WebSearch/WebFetch），用之做結構化
-    研究並回傳驗證後的模型；後端不支援則回 None，由呼叫端自行降級（如 Tavily / 一般知識）。"""
+    """若當前後端為 CLI 後端（claude_cli / codex_cli / agy_cli），透過 CLI 收集資料並回傳驗證後的模型；
+    非 CLI 後端（anthropic / openai / ollama）無內建上網工具，回 None 由呼叫端降級（如 Tavily / 一般知識）。"""
     backend = settings.current_backend()
     if backend == "claude_cli":
         from app.llm_cli import CLAUDE_TIER_MODELS, run_claude_structured_research
 
         return run_claude_structured_research(schema, messages, CLAUDE_TIER_MODELS[tier])
+    if backend == "codex_cli":
+        from app.llm_cli import _RESEARCH_TIMEOUT, CodexCLIChat
+
+        choice = settings.cli_model("codex_cli")
+        effort = "low" if tier == "cheap" else settings.cli_effort("codex_cli")
+        return CodexCLIChat(
+            tier,
+            model=None if choice == "auto" else choice,
+            effort=None if effort == "auto" else effort,
+            timeout=_RESEARCH_TIMEOUT,
+            isolated=True,
+        ).with_structured_output(schema).invoke(messages)
+    if backend == "agy_cli":
+        from app.llm_cli import _RESEARCH_TIMEOUT, AgyCLIChat
+
+        choice = settings.cli_model("agy_cli")
+        effort = "low" if tier == "cheap" else settings.cli_effort("agy_cli")
+        return AgyCLIChat(
+            tier,
+            model=None if choice == "auto" else choice,
+            effort=None if effort == "auto" else effort,
+            timeout=_RESEARCH_TIMEOUT,
+            isolated=True,
+        ).with_structured_output(schema).invoke(messages)
     return None

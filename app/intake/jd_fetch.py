@@ -23,7 +23,12 @@ from bs4 import BeautifulSoup
 from app.sources.base import UA, clean, http_get
 
 _104_JOB = re.compile(r"104\.com\.tw/job/(\w+)")
+_104_COMPANY = re.compile(r"104\.com\.tw/company/(\w+)")
 _104_CONTENT = "https://www.104.com.tw/job/ajax/content/{jid}"
+_104_COMP_CONTENT = "https://www.104.com.tw/company/ajax/content/{cid}"
+_CAKE_JOB = re.compile(r"cake\.me/(?:companies/[^/]+/)?jobs/")
+_YOURATOR_JOB = re.compile(r"yourator\.co/(?:companies/[^/]+/)?jobs/")
+_NEXT_DATA = re.compile(r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>', re.S)
 _MIN_LEN = 60
 _MAX_TEXT = 8000        # 控制送進 LLM 的長度
 _MAX_BYTES = 5_000_000  # 單次抓取回應大小上限（防 OOM）
@@ -33,6 +38,10 @@ _MAX_REDIRECTS = 4
 class JDFetchError(Exception):
     """抓取失敗或內容過短，請使用者改貼 JD 文字。"""
 
+    def __init__(self, message: str, *, rate_limited: bool = False):
+        super().__init__(message)
+        self.rate_limited = rate_limited
+
 
 @dataclass
 class JDFetchResult:
@@ -40,6 +49,7 @@ class JDFetchResult:
     company: str
     text: str
     source: str
+    company_info: dict | None = None
 
 
 def _guard_host(url: str) -> tuple[str, ...]:
@@ -101,6 +111,11 @@ def _guarded_read(url: str, referer: str | None, accept: str) -> tuple[bytes, st
                                 and hops < _MAX_REDIRECTS):
                             redirect_url = urljoin(cur, r.headers["location"])
                             break
+                        if getattr(r, "status_code", 200) in (403, 429):
+                            raise JDFetchError(
+                                f"來源網站暫時限制讀取（HTTP {r.status_code}），請稍後再試或點「看原職缺」。",
+                                rate_limited=True,
+                            )
                         r.raise_for_status()
                         total, chunks = 0, []
                         for chunk in r.iter_bytes():
@@ -188,11 +203,53 @@ def _format_104(detail: dict, cond: dict) -> str:
     return "\n".join(line for line in lines if line.strip())
 
 
-def _fetch_104(jid: str) -> JDFetchResult:
+def _compact_company_info(raw: dict) -> dict | None:
+    """只保留非空欄位，避免回傳空殼。"""
+    cleaned = {k: v for k, v in raw.items() if isinstance(v, str) and v.strip()}
+    return cleaned or None
+
+
+def _fetch_104_company(cust_url: str, industry: str) -> dict | None:
+    """從 104 公司頁 API 補齊公司簡介／主要商品服務（失敗不影響主 JD）。"""
+    info: dict[str, str] = {}
+    if industry:
+        info["industry"] = industry
+    if cust_url:
+        info["company_url"] = cust_url
+    m = _104_COMPANY.search(cust_url or "")
+    if not m:
+        return _compact_company_info(info)
+    cid = m.group(1)
+    try:
+        r = http_get(_104_COMP_CONTENT.format(cid=cid), referer=cust_url)
+        if getattr(r, "ok", False):
+            comp = (r.json().get("data") or {})
+            indcat = _s(comp.get("indcat"))
+            if indcat:
+                info["industry"] = indcat
+            profile = _s(comp.get("profile"))
+            if profile:
+                info["description"] = profile[:1200]
+            product = _s(comp.get("product"))
+            if product:
+                info["product"] = product[:800]
+            emp_no = _s(comp.get("empNo"))
+            if emp_no:
+                info["employees"] = emp_no
+    except Exception:
+        pass
+    return _compact_company_info(info)
+
+
+def _fetch_104(jid: str, *, include_company: bool = True) -> JDFetchResult:
     # 104 content 走 requests（與搜尋同一管道，httpx 會被回 403）；host 由我們寫死、jid 為 \w+，無 SSRF 風險。
     r = http_get(_104_CONTENT.format(jid=jid), referer=f"https://www.104.com.tw/job/{jid}")
     if not getattr(r, "ok", False):
-        raise JDFetchError(f"104 內容讀取失敗（HTTP {getattr(r, 'status_code', '?')}），請改貼 JD 文字。")
+        code = getattr(r, "status_code", "?")
+        raise JDFetchError(
+            f"104 內容讀取失敗（HTTP {code}），請改貼 JD 文字。",
+            rate_limited=(code in (403, 429)),
+        )
     data = r.json().get("data") or {}
     header = data.get("header") or {}
     detail = data.get("jobDetail") or {}
@@ -202,13 +259,115 @@ def _fetch_104(jid: str) -> JDFetchResult:
     text = clean(_format_104(detail, cond))
     if len(text) < _MIN_LEN:
         raise JDFetchError("104 職缺內容過短或無法解析，請改貼 JD 文字。")
-    return JDFetchResult(title=title, company=company, text=text[:_MAX_TEXT], source="104")
+    company_info = None
+    if include_company:
+        cust_url = _s(header.get("custUrl"))
+        industry = _s(data.get("industry"))
+        company_info = _fetch_104_company(cust_url, industry)
+    return JDFetchResult(
+        title=title,
+        company=company,
+        text=text[:_MAX_TEXT],
+        source="104",
+        company_info=company_info,
+    )
 
 
-def _fetch_generic(url: str) -> JDFetchResult:
-    soup = BeautifulSoup(_http_html(url), "html.parser")
+def _strip_html(raw: str) -> str:
+    if not raw:
+        return ""
+    if "<" not in raw:
+        return clean(raw)
+    soup = BeautifulSoup(raw, "html.parser")
+    return clean(re.sub(r"\n{2,}", "\n", soup.get_text("\n", strip=True)))
+
+
+def _fetch_cake(url: str) -> JDFetchResult:
+    """Cake 職缺頁優先從 __NEXT_DATA__ 取結構化 JD 與公司簡介，失敗退回通用 HTML 抽取。"""
+    html = _http_html(url)
+    m = _NEXT_DATA.search(html)
+    if m:
+        try:
+            data = json.loads(m.group(1))
+            page_props = data.get("props", {}).get("pageProps", {})
+            job_obj = page_props.get("job") or {}
+            page_obj = page_props.get("page") or job_obj.get("page") or {}
+            if not isinstance(job_obj, dict):
+                job_obj = {}
+            if not isinstance(page_obj, dict):
+                page_obj = {}
+            title = clean(job_obj.get("title") or "")
+            company = clean(page_obj.get("name") or "")
+            desc = _strip_html(job_obj.get("description") or "")
+            reqs = _strip_html(job_obj.get("requirements") or "")
+            parts = []
+            if desc:
+                parts.append(f"【工作內容】\n{desc}")
+            if reqs:
+                parts.append(f"【條件要求】\n{reqs}")
+            text = "\n\n".join(parts).strip()
+            if len(text) >= _MIN_LEN:
+                inds = page_obj.get("industries") or []
+                ind_text = "、".join(
+                    clean(i.get("name") if isinstance(i, dict) else str(i))
+                    for i in inds if i
+                ) if isinstance(inds, list) else ""
+                comp_desc = _strip_html(page_obj.get("description") or page_obj.get("about") or "")
+                company_info = _compact_company_info({
+                    "industry": ind_text,
+                    "description": comp_desc[:1200],
+                    "company_url": _s(page_obj.get("websiteUrl")),
+                })
+                return JDFetchResult(
+                    title=title,
+                    company=company,
+                    text=text[:_MAX_TEXT],
+                    source="cake",
+                    company_info=company_info,
+                )
+        except Exception:
+            pass
+    return _fetch_generic_from_html(html)
+
+
+def _fetch_yourator(url: str) -> JDFetchResult:
+    """Yourator 職缺頁專用 DOM 清理，移除導覽列、按鈕與推薦職缺雜訊。"""
+    html = _http_html(url)
+    soup = BeautifulSoup(html, "html.parser")
+    h1 = soup.find("h1")
+    title = clean(h1.get_text(" ", strip=True) if h1 else (soup.title.string if soup.title and soup.title.string else ""))
+    comp_el = soup.select_one(".company-name, a[href*='/companies/']:not([href*='/jobs/'])")
+    company = clean(comp_el.get_text(" ", strip=True) if comp_el else "")
+
+    for tag in soup(["script", "style", "noscript", "nav", "footer", "header", "form", "svg", "aside", "button"]):
+        tag.decompose()
+    for sel in ("[role='navigation']", "[class*='navbar']", "[class*='footer']", "[class*='recommend']", "[class*='related']"):
+        for tag in soup.select(sel):
+            tag.decompose()
+
+    main = soup.find("main") or soup.select_one(".job-content, .job__content, article") or soup.body or soup
+    text = main.get_text("\n", strip=True)
+    text = clean(re.sub(r"\n{2,}", "\n", text))
+    if len(text) < _MIN_LEN:
+        raise JDFetchError("無法從該網址擷取足夠內容，請改貼 JD 文字。")
+
+    meta_desc = soup.find("meta", attrs={"name": "description"}) or soup.find("meta", attrs={"property": "og:description"})
+    desc_content = clean(meta_desc.get("content", "")) if meta_desc else ""
+    company_info = _compact_company_info({"description": desc_content[:600]}) if desc_content else None
+
+    return JDFetchResult(
+        title=title[:120],
+        company=company[:120],
+        text=text[:_MAX_TEXT],
+        source="yourator",
+        company_info=company_info,
+    )
+
+
+def _fetch_generic_from_html(html: str) -> JDFetchResult:
+    soup = BeautifulSoup(html, "html.parser")
     title = clean(soup.title.string if soup.title and soup.title.string else "")
-    for tag in soup(["script", "style", "noscript", "nav", "footer", "header", "form", "svg", "aside"]):
+    for tag in soup(["script", "style", "noscript", "nav", "footer", "header", "form", "svg", "aside", "button"]):
         tag.decompose()
     main = soup.find("main") or soup.body or soup
     text = main.get_text("\n", strip=True)
@@ -218,14 +377,24 @@ def _fetch_generic(url: str) -> JDFetchResult:
     return JDFetchResult(title=title[:120], company="", text=text[:_MAX_TEXT], source="web")
 
 
-def fetch_jd(url: str) -> JDFetchResult:
-    """從職缺網址抽取 JD：104 走官方 API，其餘走通用 HTML 抽取。失敗拋 JDFetchError。"""
+def _fetch_generic(url: str) -> JDFetchResult:
+    return _fetch_generic_from_html(_http_html(url))
+
+
+def fetch_jd(url: str, *, include_company: bool = True) -> JDFetchResult:
+    """從職缺網址抽取 JD：104 走官方 API，Cake 解 __NEXT_DATA__，Yourator 走專用 DOM 清理，其餘走通用 HTML。"""
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         raise JDFetchError("請輸入有效的網址（需以 http:// 或 https:// 開頭）。")
     m = _104_JOB.search(url)
     try:
-        return _fetch_104(m.group(1)) if m else _fetch_generic(url)
+        if m:
+            return _fetch_104(m.group(1), include_company=include_company)
+        if _CAKE_JOB.search(url):
+            return _fetch_cake(url)
+        if _YOURATOR_JOB.search(url):
+            return _fetch_yourator(url)
+        return _fetch_generic(url)
     except JDFetchError:
         raise
     except Exception as exc:  # 網路/解析錯誤 → 統一轉友善錯誤
