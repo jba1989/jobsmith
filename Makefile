@@ -2,6 +2,7 @@
 
 PORT ?= 8000
 PY := .venv/bin/python
+UV := $(shell command -v uv 2>/dev/null || ls -1d /opt/homebrew/bin/uv $(HOME)/.local/bin/uv /usr/local/bin/uv 2>/dev/null | head -n 1)
 NPM := $(shell command -v npm 2>/dev/null || ls -1d $(HOME)/.nvm/versions/node/*/bin/npm /opt/homebrew/bin/npm /usr/local/bin/npm 2>/dev/null | tail -n 1)
 NODE_BIN := $(if $(NPM),$(dir $(NPM)),)
 export PATH := $(if $(NODE_BIN),$(NODE_BIN):,)$(PATH)
@@ -18,8 +19,12 @@ help:
 	@echo "  make test     - Run backend/LLM unit tests"
 
 venv:
-	@if [ ! -x "$(PY)" ]; then \
-		python3 -m venv .venv && $(PY) -m pip install -r requirements.txt; \
+	@if [ ! -x "$(PY)" ] || ! $(PY) -c "import sys, uvicorn, fastapi, langgraph; sys.exit(0 if sys.version_info >= (3, 11) else 1)" >/dev/null 2>&1; then \
+		if [ -n "$(UV)" ]; then \
+			"$(UV)" venv .venv --python ">=3.11" --clear && "$(UV)" pip install --python $(PY) -r requirements.txt; \
+		else \
+			python3 -m venv .venv && $(PY) -m pip install -r requirements.txt; \
+		fi; \
 	fi
 
 frontend/node_modules: frontend/package.json frontend/package-lock.json
