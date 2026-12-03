@@ -1,10 +1,11 @@
-.PHONY: help start agy dev desktop build venv test
+.PHONY: help start agy dev desktop build rebuild venv test
 
 PORT ?= 8000
 PY := .venv/bin/python
 NPM := $(shell command -v npm 2>/dev/null || ls -1d $(HOME)/.nvm/versions/node/*/bin/npm /opt/homebrew/bin/npm /usr/local/bin/npm 2>/dev/null | tail -n 1)
 NODE_BIN := $(if $(NPM),$(dir $(NPM)),)
 export PATH := $(if $(NODE_BIN),$(NODE_BIN):,)$(PATH)
+FRONTEND_SRCS := $(shell find frontend/src frontend/public -type f 2>/dev/null) frontend/index.html frontend/package.json frontend/postcss.config.js frontend/tailwind.config.js frontend/tsconfig.app.json frontend/tsconfig.json frontend/tsconfig.node.json frontend/vite.config.ts
 
 help:
 	@echo "Available targets:"
@@ -13,6 +14,7 @@ help:
 	@echo "  make dev      - Run backend (--reload) and frontend (vite) together"
 	@echo "  make desktop  - Launch desktop WebView app"
 	@echo "  make build    - Install frontend deps and build frontend/dist"
+	@echo "  make rebuild  - Force clean and rebuild frontend/dist"
 	@echo "  make test     - Run backend/LLM unit tests"
 
 venv:
@@ -20,15 +22,21 @@ venv:
 		python3 -m venv .venv && $(PY) -m pip install -r requirements.txt; \
 	fi
 
-frontend/node_modules:
+frontend/node_modules: frontend/package.json frontend/package-lock.json
 	@if [ -z "$(NPM)" ]; then echo "npm not found in PATH or ~/.nvm" >&2; exit 1; fi
 	cd frontend && "$(NPM)" install
+	@touch frontend/node_modules
 
-frontend/dist: frontend/node_modules
+frontend/dist: frontend/node_modules $(FRONTEND_SRCS)
 	@if [ -z "$(NPM)" ]; then echo "npm not found in PATH or ~/.nvm" >&2; exit 1; fi
 	cd frontend && "$(NPM)" run build
+	@touch frontend/dist
 
 build: frontend/dist
+
+rebuild:
+	rm -rf frontend/dist
+	$(MAKE) build
 
 start: venv frontend/dist
 	$(PY) -m uvicorn app.server:app --host 127.0.0.1 --port $(PORT)
