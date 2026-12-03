@@ -563,6 +563,7 @@ def test_run_telemetry_attributes_tokens_to_correct_node(monkeypatch):
 
 def test_jobs_auto_falls_back_when_all_blocked(monkeypatch):
     from app.models import JobMatch, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["AI 工程師"])
@@ -588,6 +589,7 @@ def test_jobs_auto_falls_back_when_all_blocked(monkeypatch):
 
 def test_jobs_auto_emits_profile_event(monkeypatch):
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王小明", summary="後端", raw_text=text,
                                              skills=["Python"]))
@@ -612,6 +614,7 @@ def test_jobs_auto_local_mode_never_touches_ai_and_emits_skill_gap(monkeypatch):
         raise AssertionError("no-AI mode must not touch the configured AI backend")
 
     monkeypatch.setattr(server_mod, "ensure_backend_live", fail_ai)
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile", fail_ai)
     monkeypatch.setattr(server_mod, "derive_queries", fail_ai)
     monkeypatch.setattr(server_mod, "rank_jobs", fail_ai)
@@ -682,6 +685,7 @@ def test_public_web_forces_local_mode_caps_pages_and_omits_resume_text(monkeypat
     monkeypatch.setattr(server_mod, "_PUBLIC_SEARCH_GATE", PublicSearchGate(3, 12))
     monkeypatch.setattr(server_mod, "_PUBLIC_SEARCH_CACHE", SearchResultCache(900, 64))
     monkeypatch.setattr(server_mod, "ensure_backend_live", fail_ai)
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile", fail_ai)
     monkeypatch.setattr(server_mod, "derive_queries", fail_ai)
     monkeypatch.setattr(server_mod, "rank_jobs", fail_ai)
@@ -853,6 +857,7 @@ def test_resume_preview_is_local_compact_and_never_touches_ai(monkeypatch):
         raise AssertionError("resume preview must remain local")
 
     monkeypatch.setattr(server_mod, "ensure_backend_live", fail_ai)
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile", fail_ai)
     monkeypatch.setattr(
         server_mod,
@@ -974,6 +979,7 @@ def test_jobs_auto_reuses_posted_profile_json_without_reparsing(monkeypatch):
         raise AssertionError("structure_profile should not run when profile_json is provided")
 
     captured = {}
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile", fail_structure_profile)
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["Python 後端"])
 
@@ -1015,6 +1021,7 @@ def test_jobs_auto_reuses_posted_profile_json_without_reparsing(monkeypatch):
 def test_jobs_auto_repairs_empty_profile_from_parser(monkeypatch):
     from app.models import Profile, SearchResult
 
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile", server_mod.structure_profile)
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["工程師"])
     monkeypatch.setattr(server_mod, "search_all",
@@ -1382,6 +1389,7 @@ def test_index_serves_html():
 def test_resume_evaluate_with_text(monkeypatch):
     from app.models import Profile, ResumeAssessment
     server_mod._memory.clear_memory()
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王小明", summary="後端工程師", raw_text=text))
     monkeypatch.setattr(server_mod, "evaluate_resume",
@@ -1405,6 +1413,7 @@ def test_resume_evaluate_with_text(monkeypatch):
 def test_resume_evaluate_progress_sets_expectation(monkeypatch):
     from app.models import Profile, ResumeAssessment
     server_mod._memory.clear_memory()
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王小明", summary="後端工程師", raw_text=text))
     monkeypatch.setattr(server_mod, "evaluate_resume",
@@ -1425,6 +1434,7 @@ def test_resume_evaluate_falls_back_when_llm_returns_bad_json(monkeypatch):
     from app.llm_errors import LLMResponseFormatError
     from app.models import Profile
     server_mod._memory.clear_memory()
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王小明", summary="後端工程師",
                                              skills=["Python"], raw_text=text))
@@ -1450,6 +1460,7 @@ def test_resume_evaluate_falls_back_when_llm_returns_bad_json(monkeypatch):
 def test_resume_evaluate_falls_back_when_llm_times_out(monkeypatch):
     from app.models import Profile
     server_mod._memory.clear_memory()
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="Candidate", summary="Backend engineer",
                                              skills=["Python"], raw_text=text))
@@ -1477,6 +1488,7 @@ def test_resume_evaluate_auto_saves_check_history(monkeypatch):
     from app.store import resume_checks
     resume_checks.delete_all_checks()
     server_mod._memory.clear_memory()
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="Alex Chen", summary="Backend engineer",
                                              skills=["FastAPI"], raw_text=text))
@@ -1529,6 +1541,7 @@ def test_resume_evaluate_empty_returns_error():
 def test_resume_evaluate_handles_agent_error(monkeypatch):
     def boom(text):
         raise RuntimeError("rate limited")
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile", boom)
     client = TestClient(server_mod.app)
     r = client.post("/api/resume/evaluate", data={"resume_text": "履歷文字 Python"})
@@ -1541,6 +1554,7 @@ def test_resume_evaluate_handles_agent_error(monkeypatch):
 
 def test_jobs_auto_streams_ranked_jobs(monkeypatch):
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["AI 工程師"])
@@ -1572,6 +1586,7 @@ def test_jobs_auto_empty_returns_error():
 def test_jobs_auto_passes_pages_to_search(monkeypatch):
     """前端傳的 pages 應下傳給 search_all；未帶時預設 2、超界夾在 1–5。"""
     from app.models import Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["AI"])
@@ -1595,6 +1610,7 @@ def test_jobs_auto_passes_pages_to_search(monkeypatch):
 def test_jobs_auto_region_filters_uniformly(monkeypatch):
     """選地區：104 收到 area 代碼（來源端篩）；非-104 來源的外地職缺由結果端 location 過濾掉。"""
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["AI"])
@@ -1623,12 +1639,13 @@ def test_jobs_auto_region_filters_uniformly(monkeypatch):
 def test_jobs_auto_filters_jobs_by_max_experience_before_ranking(monkeypatch):
     """選年資門檻：超過門檻的職缺不送進 AI 排序；未標示年資者保留避免誤殺。"""
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["Python"])
     ranked_titles = []
 
-    def fake_search(q, limit=15, pages=1, area=None):
+    def fake_search(q, limit=15, pages=1, area=None, **kw):
         return [SearchResult(source="104", jobs=[
             JobPosting(source="104", title="Junior", company="A", url="u1",
                        min_years=1, experience_text="1 年以上"),
@@ -1656,15 +1673,65 @@ def test_jobs_auto_filters_jobs_by_max_experience_before_ranking(monkeypatch):
     assert titles == {"Junior", "Unknown"}
 
 
+def test_jobs_auto_filters_jobs_by_min_experience_and_overseas_region(monkeypatch):
+    """選最低年資（>=）與海外地區：排除低於年資下限者、傳遞 LinkedIn 國家並過濾非目標地區。"""
+    from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(server_mod, "structure_profile",
+                        lambda text: Profile(name="王", summary="後端", raw_text=text))
+    monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["Python"])
+    ranked_titles = []
+    seen_li_locs = []
+
+    def fake_search(q, limit=15, pages=1, area=None, **kw):
+        seen_li_locs.append(kw.get("linkedin_locations"))
+        assert area == []
+        return [
+            SearchResult(source="104", jobs=[
+                JobPosting(source="104", title="Taipei Job", company="T", url="t1",
+                           location="台北市信義區", min_years=5),
+            ]),
+            SearchResult(source="linkedin", jobs=[
+                JobPosting(source="linkedin", title="Tokyo Junior", company="A", url="j1",
+                           location="Tokyo, Japan", min_years=1),
+                JobPosting(source="linkedin", title="Tokyo Senior", company="B", url="j2",
+                           location="Tokyo, Japan", min_years=5),
+                JobPosting(source="linkedin", title="Tokyo Unknown", company="C", url="j3",
+                           location="Tokyo, Japan"),
+            ]),
+        ]
+
+    def fake_rank(profile, jobs, top_k=None):
+        ranked_titles.extend(j.title for j in jobs)
+        return [JobMatch(job=j, fit_score=70) for j in jobs]
+
+    monkeypatch.setattr(server_mod, "search_all", fake_search)
+    monkeypatch.setattr(server_mod, "rank_jobs", fake_rank)
+    client = TestClient(server_mod.app)
+    r = client.post("/api/jobs/auto", data={
+        "resume_text": "Python 後端",
+        "region": "日本",
+        "min_experience_years": "3",
+    })
+    events = _parse_sse(r.text)
+
+    assert not any(e["type"] == "error" for e in events)
+    assert seen_li_locs == [["Japan"]]
+    assert ranked_titles == ["Tokyo Senior", "Tokyo Unknown"]
+    li_events = [e for e in events if e["type"] == "linkedin"]
+    assert li_events and "location=Japan" in li_events[0]["url"]
+
+
 def test_jobs_auto_filters_jobs_by_salary_before_ranking(monkeypatch):
     """選薪資範圍：明確不相交的職缺不送進 AI 排序；面議/未標示依 checkbox 決定。"""
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["Python"])
     ranked_titles = []
 
-    def fake_search(q, limit=15, pages=1, area=None):
+    def fake_search(q, limit=15, pages=1, area=None, **kw):
         return [SearchResult(source="104", jobs=[
             JobPosting(source="104", title="Too low", company="A", url="s1",
                        salary="月薪 NT$40,000–50,000"),
@@ -1702,6 +1769,7 @@ def test_jobs_auto_filters_jobs_by_salary_before_ranking(monkeypatch):
 def test_jobs_auto_filters_remote_mode_and_controls_inferred_results(monkeypatch):
     """遠端篩選預設只收來源標示；使用者明確勾選後才收 JD 文字推測。"""
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["Python"])
@@ -1750,6 +1818,7 @@ def test_jobs_auto_filters_remote_mode_and_controls_inferred_results(monkeypatch
 def test_jobs_auto_remote_filter_does_not_fall_back_to_unfiltered_samples(monkeypatch):
     """遠端來源真的查無結果時不可塞入未經遠端驗證的 demo 職缺。"""
     from app.models import Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["Python"])
@@ -1814,6 +1883,7 @@ def test_pipeline_chat_discussion_returns_no_update(monkeypatch):
 def test_jobs_auto_lists_company_jobs_in_separate_event(monkeypatch):
     """指定公司名單時，公司開缺走獨立的 company_jobs 事件、與 AI 推薦分開排序。"""
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["AI 工程師"])
@@ -1844,6 +1914,7 @@ def test_jobs_auto_lists_company_jobs_in_separate_event(monkeypatch):
 
 def test_jobs_auto_without_companies_skips_company_lookup(monkeypatch):
     from app.models import JobMatch, JobPosting, Profile, SearchResult
+    monkeypatch.setattr(server_mod, "ensure_backend_live", lambda *a, **kw: (True, ""))
     monkeypatch.setattr(server_mod, "structure_profile",
                         lambda text: Profile(name="王", summary="後端", raw_text=text))
     monkeypatch.setattr(server_mod, "derive_queries", lambda profile: ["AI 工程師"])

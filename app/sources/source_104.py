@@ -75,18 +75,70 @@ def _search_variants(
     return variants
 
 
+def _experience_param(
+    min_years: float | None,
+    max_years: float | None,
+) -> str:
+    """將年資下限／上限對應成 104 的 jobexp 級距參數。"""
+    if min_years is None and max_years is None:
+        return ""
+    buckets = (
+        ("1", 0.0, 1.0),
+        ("3", 1.0, 3.0),
+        ("5", 3.0, 5.0),
+        ("10", 5.0, 10.0),
+        ("99", 10.0, float("inf")),
+    )
+    selected = [
+        code
+        for code, lo, hi in buckets
+        if (min_years is None or hi >= min_years)
+        and (max_years is None or lo <= max_years)
+    ]
+    if not selected or len(selected) == len(buckets):
+        return ""
+    return "&jobexp=" + quote(",".join(selected))
+
+
+def _salary_params(
+    min_monthly: float | None,
+    max_monthly: float | None,
+    include_unknown: bool,
+) -> str:
+    """將月薪上下限與面議設定轉為 104 scmin / scmax / sctp / scstrict 參數。"""
+    parts: list[str] = []
+    if min_monthly is not None or max_monthly is not None:
+        parts.append("sctp=M")
+        if min_monthly is not None and min_monthly > 0:
+            parts.append(f"scmin={int(round(min_monthly))}")
+        if max_monthly is not None:
+            parts.append(f"scmax={int(round(max_monthly))}")
+    if not include_unknown:
+        parts.append("scstrict=1")
+    return ("&" + "&".join(parts)) if parts else ""
+
+
 def search(keywords: str, limit: int = 15, pages: int = 1,
            area: list[str] | None = None, work_modes: list[str] | None = None,
-           include_inferred: bool = False) -> SearchResult:
+           include_inferred: bool = False,
+           min_years: float | None = None,
+           max_years: float | None = None,
+           min_salary_monthly: float | None = None,
+           max_salary_monthly: float | None = None,
+           include_unknown_salary: bool = True) -> SearchResult:
     """搜尋 104；pages>1 時逐頁抓取（API 吃 page 參數）並跨頁去重。
 
     area：104 地區代碼清單（來源端篩選，逗號串接帶入 &area=）；空則不限地區。
     work_modes：完全遠端使用官方 remoteWork=1；部分遠端僅能由 JD 文字保守推測。
+    min_years / max_years：對應 104 jobexp 級距參數於來源端先篩選。
+    min_salary_monthly / max_salary_monthly / include_unknown_salary：對應 104 scmin/scmax/sctp/scstrict。
     blocked 僅看第一頁：第一頁失敗才降級；後續頁失敗就停在已收到的結果。
     """
     jobs: list[JobPosting] = []
     seen: set[str] = set()
     area_q = ("&area=" + quote(",".join(area))) if area else ""
+    exp_q = _experience_param(min_years, max_years)
+    salary_q = _salary_params(min_salary_monthly, max_salary_monthly, include_unknown_salary)
     any_response = False
     first_error: str | None = None
     variants = _search_variants(work_modes, include_inferred)
@@ -97,7 +149,11 @@ def search(keywords: str, limit: int = 15, pages: int = 1,
         for page in range(1, max(1, pages) + 1):
             try:
                 r = http_get(
-                    _API.format(kw=quote(keywords), page=page) + area_q + mode_q,
+                    _API.format(kw=quote(keywords), page=page)
+                    + area_q
+                    + mode_q
+                    + exp_q
+                    + salary_q,
                     referer=_REFERER,
                 )
                 if not r.ok:

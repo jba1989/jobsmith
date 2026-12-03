@@ -7,6 +7,16 @@ export const EXPERIENCE_FILTER_OPTIONS = [
   { value: "5", label: "排除要求超過 5 年" },
 ]
 
+export const MIN_EXPERIENCE_FILTER_OPTIONS = [
+  { value: "", label: "不限下限" },
+  { value: "1", label: "要求至少 1 年（≥ 1 年）" },
+  { value: "2", label: "要求至少 2 年（≥ 2 年）" },
+  { value: "3", label: "要求至少 3 年（≥ 3 年）" },
+  { value: "5", label: "要求至少 5 年（≥ 5 年）" },
+  { value: "7", label: "要求至少 7 年（≥ 7 年）" },
+  { value: "10", label: "要求至少 10 年（≥ 10 年）" },
+]
+
 export function jobExperienceLabel(job: { min_years?: number | null; experience_text?: string | null }): string {
   if (typeof job.min_years === "number" && job.min_years <= 0) return job.experience_text || "不限年資"
   if (job.experience_text) return `年資 ${job.experience_text}`

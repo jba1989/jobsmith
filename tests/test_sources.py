@@ -444,3 +444,85 @@ def test_regions_match_location():
     assert regions.match_location("台中市西屯區", keys) is False     # 外地濾掉
     assert regions.match_location(None, keys) is True               # 缺地點寬鬆保留
     assert regions.match_location("台中市", []) is True             # 不限地區一律 True
+
+
+def test_overseas_regions_and_linkedin_locations(monkeypatch):
+    from app.sources import regions, source_linkedin
+    keys = regions.parse_keys("美國,日本,澳洲,荷蘭,德國,英國,台北市")
+    assert keys == ["美國", "日本", "澳洲", "荷蘭", "德國", "英國", "台北市"]
+    assert regions.area_codes(keys) == ["6001001000"]
+    assert regions.linkedin_locations(keys) == [
+        "United States", "Japan", "Australia", "Netherlands", "Germany", "United Kingdom", "Taiwan",
+    ]
+    assert regions.linkedin_locations([]) == ["Taiwan"]
+    assert regions.linkedin_deeplink_location(["荷蘭"]) == "Netherlands"
+    assert regions.linkedin_deeplink_location(["台北市"]) == "台北市, Taiwan"
+
+    assert regions.match_location("Tokyo, Japan", ["日本"]) is True
+    assert regions.match_location("Amsterdam, Netherlands", ["荷蘭"]) is True
+    assert regions.match_location("Berlin, Germany", ["德國"]) is True
+    assert regions.match_location("London, United Kingdom", ["英國"]) is True
+    assert regions.match_location("Sydney, Australia", ["澳洲"]) is True
+    assert regions.match_location("San Francisco, California", ["美國"]) is True
+    assert regions.match_location("San Francisco, CA", ["美國"]) is True
+    assert regions.match_location("舊金山", ["美國"]) is True
+    assert regions.match_location("Taiwan", ["台北市"]) is False
+    assert regions.match_location("台北市信義區", ["日本"]) is False
+
+    seen_urls = []
+
+    class Resp:
+        ok = True
+        status_code = 200
+        text = (
+            '<div class="base-card">'
+            '<h3 class="base-search-card__title">Backend Engineer</h3>'
+            '<h4 class="base-search-card__subtitle">Acme</h4>'
+            '<span class="job-search-card__location">Tokyo, Japan</span>'
+            '<a class="base-card__full-link" href="https://www.linkedin.com/jobs/view/123?trk=x"></a>'
+            '</div>'
+        )
+
+    def fake_get(url, **kw):
+        seen_urls.append(url)
+        return Resp()
+
+    monkeypatch.setattr(source_linkedin, "http_get", fake_get)
+    res = source_linkedin.search("Python", pages=1, locations=["Japan"])
+    assert len(res.jobs) == 1
+    assert "location=Japan" in seen_urls[0]
+
+
+def test_source_104_experience_and_salary_params(monkeypatch):
+    from app.sources import source_104
+
+    seen_urls = []
+
+    class Resp:
+        ok = True
+        status_code = 200
+
+        def json(self):
+            return {"data": []}
+
+    def fake_get(url, **kw):
+        seen_urls.append(url)
+        return Resp()
+
+    monkeypatch.setattr(source_104, "http_get", fake_get)
+    source_104.search(
+        "Python",
+        pages=1,
+        min_years=3.0,
+        max_years=5.0,
+        min_salary_monthly=60000.0,
+        max_salary_monthly=120000.0,
+        include_unknown_salary=False,
+    )
+    assert len(seen_urls) == 1
+    url = seen_urls[0]
+    assert "jobexp=3%2C5%2C10" in url
+    assert "sctp=M" in url
+    assert "scmin=60000" in url
+    assert "scmax=120000" in url
+    assert "scstrict=1" in url

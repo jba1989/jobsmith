@@ -112,6 +112,13 @@ export interface TelemetryEntry {
 // 個人化偏好（對應後端 user_memory.preferences）
 export interface Preferences {
   target_titles?: string[]; seniority?: string; tone?: string; emphasize_skills?: string[];
+  preferred_regions?: string[];
+  preferred_min_experience_years?: string;
+  preferred_max_experience_years?: string;
+  preferred_salary_unit?: "monthly" | "annual";
+  preferred_min_salary?: string;
+  preferred_max_salary?: string;
+  preferred_include_unknown_salary?: boolean;
 }
 
 // 使用者明確儲存的候選人 Profile；跨 session 只保留清單，不自動設為目前使用。

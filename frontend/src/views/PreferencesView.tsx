@@ -2,6 +2,12 @@ import { useEffect, useState } from "react"
 import type { CandidateProfile, Preferences, UserProfile } from "../types"
 import { clearLocalPersonalData } from "../lib/privacy"
 import { CandidateProfileManager } from "../components/CandidateProfileManager"
+import { RegionSelector } from "../components/jobs/RegionSelector"
+import {
+  EXPERIENCE_FILTER_OPTIONS,
+  MIN_EXPERIENCE_FILTER_OPTIONS,
+} from "../components/jobs/experience"
+import type { SalaryUnit } from "../components/jobs/salaryFilter"
 import { Card } from "../ui/Card"
 import { Button } from "../ui/Button"
 import { Settings2, CheckCircle2, Trash2, FileText } from "../ui/icons"
@@ -34,6 +40,17 @@ export function PreferencesView(
   const [seniority, setSeniority] = useState(value.seniority || "")
   const [tone, setTone] = useState(value.tone || "")
   const [skills, setSkills] = useState((value.emphasize_skills || []).join("、"))
+  const [preferredRegions, setPreferredRegions] = useState<string[]>(value.preferred_regions || [])
+  const [prefMinExp, setPrefMinExp] = useState(value.preferred_min_experience_years || "")
+  const [prefMaxExp, setPrefMaxExp] = useState(value.preferred_max_experience_years || "")
+  const [prefSalaryUnit, setPrefSalaryUnit] = useState<SalaryUnit>(
+    value.preferred_salary_unit === "annual" ? "annual" : "monthly",
+  )
+  const [prefMinSalary, setPrefMinSalary] = useState(value.preferred_min_salary || "")
+  const [prefMaxSalary, setPrefMaxSalary] = useState(value.preferred_max_salary || "")
+  const [prefIncludeUnknownSalary, setPrefIncludeUnknownSalary] = useState(
+    value.preferred_include_unknown_salary ?? true,
+  )
   const [busy, setBusy] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -52,6 +69,13 @@ export function PreferencesView(
     setSeniority(value.seniority || "")
     setTone(value.tone || "")
     setSkills((value.emphasize_skills || []).join("、"))
+    setPreferredRegions(value.preferred_regions || [])
+    setPrefMinExp(value.preferred_min_experience_years || "")
+    setPrefMaxExp(value.preferred_max_experience_years || "")
+    setPrefSalaryUnit(value.preferred_salary_unit === "annual" ? "annual" : "monthly")
+    setPrefMinSalary(value.preferred_min_salary || "")
+    setPrefMaxSalary(value.preferred_max_salary || "")
+    setPrefIncludeUnknownSalary(value.preferred_include_unknown_salary ?? true)
   }, [value])
 
   useEffect(() => {
@@ -66,6 +90,13 @@ export function PreferencesView(
     const prefs: Preferences = {
       target_titles: split(titles), seniority: seniority.trim(),
       tone: tone.trim(), emphasize_skills: split(skills),
+      preferred_regions: preferredRegions,
+      preferred_min_experience_years: prefMinExp,
+      preferred_max_experience_years: prefMaxExp,
+      preferred_salary_unit: prefSalaryUnit,
+      preferred_min_salary: prefMinSalary.trim(),
+      preferred_max_salary: prefMaxSalary.trim(),
+      preferred_include_unknown_salary: prefIncludeUnknownSalary,
     }
     try {
       const r = await fetch("/api/memory", {
@@ -84,7 +115,9 @@ export function PreferencesView(
       const r = await fetch("/api/privacy-data", { method: "DELETE" })
       if (!r.ok) throw new Error("clear failed")
       clearLocalPersonalData()
-      setTitles(""); setSeniority(""); setTone(""); setSkills("")
+      setTitles(""); setSeniority(""); setTone(""); setSkills(""); setPreferredRegions([])
+      setPrefMinExp(""); setPrefMaxExp(""); setPrefSalaryUnit("monthly")
+      setPrefMinSalary(""); setPrefMaxSalary(""); setPrefIncludeUnknownSalary(true)
       onClearData?.()
       setCleared(true)
     } catch {
@@ -156,6 +189,101 @@ export function PreferencesView(
         </div>
         <div className="flex items-center gap-3 pt-1">
           <Button onClick={save} loading={busy} icon={CheckCircle2}>儲存偏好</Button>
+          {saved && <span className="text-sm text-emerald-600 inline-flex items-center gap-1"><CheckCircle2 className="w-4 h-4" />已儲存</span>}
+        </div>
+      </Card>
+
+      <h3 className="font-semibold mt-6 mb-1">預設篩選條件</h3>
+      <p className="text-sm text-slate-500 mb-4">設定找職缺時的預設地點、年資與薪資範圍，會自動帶入搜尋表單並於 104 請求端先行過濾。</p>
+      <Card className="p-5 space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1.5">預設搜尋地點（選填、可多選）</label>
+          <RegionSelector regions={preferredRegions} onChange={setPreferredRegions} disabled={busy} />
+          <p className="text-xs text-slate-400 mt-1">
+            儲存後，每次開啟找職缺頁面會自動帶入這裡設定的地區，不必每次重選。
+          </p>
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1.5">預設搜尋年資條件（會帶入 104 請求篩選）</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="預設要求年資下限"
+              value={prefMinExp}
+              onChange={(e) => setPrefMinExp(e.target.value)}
+              disabled={busy}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
+            >
+              {MIN_EXPERIENCE_FILTER_OPTIONS.map((o) => (
+                <option key={o.value || "all-min"} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <span className="text-slate-400">–</span>
+            <select
+              aria-label="預設要求年資上限"
+              value={prefMaxExp}
+              onChange={(e) => setPrefMaxExp(e.target.value)}
+              disabled={busy}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
+            >
+              {EXPERIENCE_FILTER_OPTIONS.map((o) => (
+                <option key={o.value || "all-max"} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1.5">預設搜尋薪資範圍（會帶入 104 請求篩選）</label>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <select
+              aria-label="預設薪資單位"
+              value={prefSalaryUnit}
+              onChange={(e) => setPrefSalaryUnit(e.target.value === "annual" ? "annual" : "monthly")}
+              disabled={busy}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
+            >
+              <option value="monthly">月薪</option>
+              <option value="annual">年薪</option>
+            </select>
+            <input
+              type="number"
+              min="0"
+              step="1000"
+              inputMode="numeric"
+              value={prefMinSalary}
+              onChange={(e) => setPrefMinSalary(e.target.value)}
+              disabled={busy}
+              placeholder={prefSalaryUnit === "annual" ? "最低年薪" : "最低月薪"}
+              className="w-28 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
+            />
+            <span className="text-slate-400">–</span>
+            <input
+              type="number"
+              min="0"
+              step="1000"
+              inputMode="numeric"
+              value={prefMaxSalary}
+              onChange={(e) => setPrefMaxSalary(e.target.value)}
+              disabled={busy}
+              placeholder={prefSalaryUnit === "annual" ? "最高年薪" : "最高月薪"}
+              className="w-28 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
+            />
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+              <input
+                type="checkbox"
+                checked={prefIncludeUnknownSalary}
+                onChange={(e) => setPrefIncludeUnknownSalary(e.target.checked)}
+                disabled={busy}
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-300 disabled:opacity-50"
+              />
+              保留面議 / 未標示
+            </label>
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            搜尋時可先用這裡的預設條件縮小 104 撈回的資料量，再用搜尋結果頁的篩選器彈性切換不同區間。
+          </p>
+        </div>
+        <div className="flex items-center gap-3 pt-1">
+          <Button onClick={save} loading={busy} icon={CheckCircle2}>儲存篩選條件</Button>
           {saved && <span className="text-sm text-emerald-600 inline-flex items-center gap-1"><CheckCircle2 className="w-4 h-4" />已儲存</span>}
         </div>
       </Card>

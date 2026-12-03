@@ -251,9 +251,33 @@ def source_search_cache_key(
     area: Sequence[str] | None,
     work_modes: Sequence[str] | None,
     include_inferred: bool,
+    linkedin_locations: Sequence[str] | None = None,
+    min_years: float | None = None,
+    max_years: float | None = None,
+    min_salary_monthly: float | None = None,
+    max_salary_monthly: float | None = None,
+    include_unknown_salary: bool = True,
 ) -> tuple[object, ...]:
     """Normalize only public search criteria; resume/profile data never enters this key."""
-    return (
+    li_locs = tuple(sorted(set(linkedin_locations or ())))
+    extra: list[object] = []
+    if li_locs and li_locs != ("Taiwan",):
+        extra.append(li_locs)
+    if (
+        min_years is not None
+        or max_years is not None
+        or min_salary_monthly is not None
+        or max_salary_monthly is not None
+        or not include_unknown_salary
+    ):
+        extra.append((
+            min_years,
+            max_years,
+            min_salary_monthly,
+            max_salary_monthly,
+            bool(include_unknown_salary),
+        ))
+    base: tuple[object, ...] = (
         " ".join((keywords or "").casefold().split()),
         tuple(sorted(set(sources or ()))),
         int(limit),
@@ -262,3 +286,4 @@ def source_search_cache_key(
         tuple(sorted(set(work_modes or ()))),
         bool(include_inferred),
     )
+    return (*base, *extra) if extra else base

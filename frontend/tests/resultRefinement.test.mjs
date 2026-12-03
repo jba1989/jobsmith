@@ -108,6 +108,7 @@ test("normalizes persisted refinement state and drops unsupported values", () =>
     workModes: ["remote", "invalid", "hybrid"],
     workModeOrigins: ["source", "bad"],
     minFit: 80,
+    minExperienceYears: "2",
     maxExperienceYears: "3",
     salaryUnit: "annual",
     minSalary: "1200000",
@@ -120,10 +121,34 @@ test("normalizes persisted refinement state and drops unsupported values", () =>
     workModes: ["remote", "hybrid"],
     workModeOrigins: ["source"],
     minFit: 80,
+    minExperienceYears: "2",
     maxExperienceYears: "3",
     salaryUnit: "annual",
     minSalary: "1200000",
     maxSalary: "1800000",
     includeUnknownSalary: false,
   })
+})
+
+test("filters by minExperienceYears (>=) and combined experience range", () => {
+  const junior = match({ title: "Junior", min_years: 1 })
+  const mid = match({ title: "Mid", min_years: 3 })
+  const senior = match({ title: "Senior", min_years: 6 })
+  const unknown = match({ title: "Unknown", min_years: null })
+
+  assert.deepEqual(
+    filterJobMatches([junior, mid, senior, unknown], {
+      ...createEmptyResultRefinement(),
+      minExperienceYears: "3",
+    }),
+    [mid, senior, unknown],
+  )
+  assert.deepEqual(
+    filterJobMatches([junior, mid, senior, unknown], {
+      ...createEmptyResultRefinement(),
+      minExperienceYears: "2",
+      maxExperienceYears: "5",
+    }),
+    [mid, unknown],
+  )
 })

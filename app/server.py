@@ -711,6 +711,7 @@ def jobs_auto(
     region: str = Form(default=""),
     work_mode: str = Form(default=""),
     include_inferred_work_mode: bool = Form(default=False),
+    min_experience_years: float | None = Form(default=None),
     max_experience_years: float | None = Form(default=None),
     salary_unit: str = Form(default="monthly"),
     min_salary: float | None = Form(default=None),
@@ -734,9 +735,18 @@ def jobs_auto(
     pages = max(1, min(5, pages))
     if PUBLIC_WEB:
         pages = min(2, pages)
+    min_experience_years = (
+        None if min_experience_years is None else max(0.0, min(50.0, min_experience_years))
+    )
     max_experience_years = (
         None if max_experience_years is None else max(0.0, min(50.0, max_experience_years))
     )
+    if (
+        min_experience_years is not None
+        and max_experience_years is not None
+        and min_experience_years > max_experience_years
+    ):
+        min_experience_years, max_experience_years = max_experience_years, min_experience_years
     min_salary_monthly, max_salary_monthly = monthly_salary_bounds(
         min_salary,
         max_salary,
@@ -744,6 +754,7 @@ def jobs_auto(
     )
     region_keys = regions.parse_keys(region)
     area = regions.area_codes(region_keys)
+    li_locations = regions.linkedin_locations(region_keys)
     work_mode_keys = work_mode_filter.parse_work_modes(work_mode)
     target_role_list = _parse_target_roles(target_roles)
     company_list = _parse_companies(companies)
@@ -925,6 +936,18 @@ def jobs_auto(
                         "work_modes": work_mode_keys,
                         "include_inferred": include_inferred_work_mode,
                     }
+                if li_locations != ["Taiwan"]:
+                    search_kwargs["linkedin_locations"] = li_locations
+                if min_experience_years is not None:
+                    search_kwargs["min_years"] = min_experience_years
+                if max_experience_years is not None:
+                    search_kwargs["max_years"] = max_experience_years
+                if min_salary_monthly is not None:
+                    search_kwargs["min_salary_monthly"] = min_salary_monthly
+                if max_salary_monthly is not None:
+                    search_kwargs["max_salary_monthly"] = max_salary_monthly
+                if not include_unknown_salary:
+                    search_kwargs["include_unknown_salary"] = False
                 cache_status = "miss"
                 if PUBLIC_WEB:
                     cache_key = source_search_cache_key(
@@ -935,6 +958,12 @@ def jobs_auto(
                         area=area,
                         work_modes=work_mode_keys,
                         include_inferred=include_inferred_work_mode,
+                        linkedin_locations=li_locations,
+                        min_years=min_experience_years,
+                        max_years=max_experience_years,
+                        min_salary_monthly=min_salary_monthly,
+                        max_salary_monthly=max_salary_monthly,
+                        include_unknown_salary=include_unknown_salary,
                     )
                     search_results, cache_status = _PUBLIC_SEARCH_CACHE.get_or_load(
                         cache_key,
@@ -970,16 +999,23 @@ def jobs_auto(
                 for res in search_results:
                     token.check()
                     source_names.add(res.source)
-                    # 104 已於來源端用 area 篩過；其餘來源在結果端依 location 過濾，地區一致生效。
-                    region_kept = [j for j in res.jobs
-                                   if res.source == "104" or regions.match_location(j.location, region_keys)]
+                    # 104 僅在有對應 area 代碼時於來源端篩過；其餘情況（包含海外地區或非 104 來源）在結果端依 location 過濾。
+                    region_kept = [
+                        j for j in res.jobs
+                        if (res.source == "104" and bool(area))
+                        or regions.match_location(j.location, region_keys)
+                    ]
                     region_matched_count += len(region_kept)
                     work_mode_kept = work_mode_filter.filter_jobs_by_work_mode(
                         region_kept,
                         work_mode_keys,
                         include_inferred=include_inferred_work_mode,
                     )
-                    kept = _filter_jobs_by_experience(work_mode_kept, max_experience_years)
+                    kept = _filter_jobs_by_experience(
+                        work_mode_kept,
+                        max_experience_years,
+                        min_experience_years,
+                    )
                     kept = filter_jobs_by_salary(
                         kept,
                         min_monthly=min_salary_monthly,
@@ -1044,7 +1080,7 @@ def jobs_auto(
                 related_jobs = [match.job for match in matches[:20]]
             skill_gap = analyze_skill_gap(profile, related_jobs)
             yield _sse({"type": "skill_gap", "data": skill_gap.model_dump()})
-            li_loc = f"{region_keys[0]}, Taiwan" if region_keys else "Taiwan"
+            li_loc = regions.linkedin_deeplink_location(region_keys)
             yield _sse({"type": "linkedin",
                         "url": linkedin_search_url(
                             queries[0] if queries else "",
@@ -1076,7 +1112,11 @@ def jobs_auto(
                     work_mode_keys,
                     include_inferred=include_inferred_work_mode,
                 )
-                found = _filter_jobs_by_experience(found, max_experience_years)
+                found = _filter_jobs_by_experience(
+                    found,
+                    max_experience_years,
+                    min_experience_years,
+                )
                 found = filter_jobs_by_salary(
                     found,
                     min_monthly=min_salary_monthly,
@@ -1163,10 +1203,24 @@ def jobs_auto(
     )
 
 
-def _filter_jobs_by_experience(jobs: list, max_years: float | None) -> list:
-    if max_years is None:
+def _filter_jobs_by_experience(
+    jobs: list,
+    max_years: float | None = None,
+    min_years: float | None = None,
+) -> list:
+    if max_years is None and min_years is None:
         return jobs
-    return [j for j in jobs if j.min_years is None or j.min_years <= max_years]
+    out = []
+    for j in jobs:
+        if j.min_years is None:
+            out.append(j)
+            continue
+        if max_years is not None and j.min_years > max_years:
+            continue
+        if min_years is not None and j.min_years < min_years:
+            continue
+        out.append(j)
+    return out
 
 
 def _load_fallback_jobs() -> list:

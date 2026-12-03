@@ -11,6 +11,7 @@ export type ResultRefinementState = {
   workModes: ResultWorkMode[]
   workModeOrigins: ResultWorkModeOrigin[]
   minFit: number
+  minExperienceYears: string
   maxExperienceYears: string
   salaryUnit: SalaryUnit
   minSalary: string
@@ -42,6 +43,7 @@ const WORK_MODE_ORIGINS = new Set<ResultWorkModeOrigin>(
   RESULT_WORK_MODE_ORIGIN_OPTIONS.map((option) => option.value),
 )
 const FIT_VALUES = new Set([0, 60, 80])
+const MIN_EXPERIENCE_VALUES = new Set(["", "1", "2", "3", "5", "7", "10"])
 const EXPERIENCE_VALUES = new Set(["", "0", "1", "2", "3", "5"])
 
 export function createEmptyResultRefinement(): ResultRefinementState {
@@ -52,6 +54,7 @@ export function createEmptyResultRefinement(): ResultRefinementState {
     workModes: [],
     workModeOrigins: [],
     minFit: 0,
+    minExperienceYears: "",
     maxExperienceYears: "",
     salaryUnit: "monthly",
     minSalary: "",
@@ -75,6 +78,10 @@ export function normalizeResultRefinement(value: unknown): ResultRefinementState
         WORK_MODE_ORIGINS.has(item as ResultWorkModeOrigin)
       )),
     minFit: typeof raw.minFit === "number" && FIT_VALUES.has(raw.minFit) ? raw.minFit : 0,
+    minExperienceYears: (
+      typeof raw.minExperienceYears === "string"
+      && MIN_EXPERIENCE_VALUES.has(raw.minExperienceYears)
+    ) ? raw.minExperienceYears : "",
     maxExperienceYears: (
       typeof raw.maxExperienceYears === "string"
       && EXPERIENCE_VALUES.has(raw.maxExperienceYears)
@@ -96,6 +103,7 @@ export function resultRefinementActive(state: ResultRefinementState): boolean {
     || state.workModes.length
     || state.workModeOrigins.length
     || state.minFit
+    || state.minExperienceYears
     || state.maxExperienceYears
     || state.minSalary.trim()
     || state.maxSalary.trim()
@@ -109,9 +117,15 @@ export function filterJobMatches(
 ): JobMatch[] {
   const query = normalizedText(state.query)
   const location = normalizedText(state.location)
-  const maxYears = state.maxExperienceYears === ""
+  let minYears = state.minExperienceYears === ""
+    ? null
+    : Number(state.minExperienceYears)
+  let maxYears = state.maxExperienceYears === ""
     ? null
     : Number(state.maxExperienceYears)
+  if (minYears !== null && maxYears !== null && minYears > maxYears) {
+    [minYears, maxYears] = [maxYears, minYears]
+  }
 
   return matches.filter((match) => {
     const job = match.job
@@ -125,6 +139,11 @@ export function filterJobMatches(
 
     if (query && !jobSearchText(match).includes(query)) return false
     if (location && !normalizedText(job.location || "").includes(location)) return false
+    if (
+      minYears !== null
+      && typeof job.min_years === "number"
+      && job.min_years < minYears
+    ) return false
     if (
       maxYears !== null
       && typeof job.min_years === "number"

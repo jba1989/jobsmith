@@ -339,6 +339,7 @@ function DesktopApp() {
           {/* 分頁全掛載只切顯示，保留狀態 */}
           <div key={`search-${privacyVersion}`} className={tab === "search" ? "" : "hidden"}>
             <JobSearchView onPick={pickJob} onProfile={activateSessionProfile} activeProfile={activeProfile}
+              preferences={preferences}
               formOpen={searchFormOpen} setFormOpen={setSearchFormOpen} onHasResults={setSearchHasResults} />
           </div>
           <div key={`searches-${privacyVersion}`} className={tab === "searches" ? "" : "hidden"}>

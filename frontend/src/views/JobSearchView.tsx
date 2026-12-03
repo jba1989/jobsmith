@@ -4,6 +4,7 @@ import type {
   CandidateProfile,
   JobMatch,
   JobsAutoEvent,
+  Preferences,
   SkillGapReport,
   UserProfile,
 } from "../types"
@@ -12,10 +13,14 @@ import { SAMPLE_RESUME } from "../sampleResume"
 import { resolveJd } from "../lib/resolveJd"
 import { newTaskId, stopTask } from "../lib/taskControl"
 import { profileDisplayName, profileSummary } from "../lib/profiles"
-import { EXPERIENCE_FILTER_OPTIONS } from "../components/jobs/experience"
+import {
+  EXPERIENCE_FILTER_OPTIONS,
+  MIN_EXPERIENCE_FILTER_OPTIONS,
+} from "../components/jobs/experience"
 import { JobList } from "../components/jobs/JobList"
 import { DiscoveryInsights } from "../components/jobs/DiscoveryInsights"
 import { ResultRefinementBar } from "../components/jobs/ResultRefinementBar"
+import { RegionSelector } from "../components/jobs/RegionSelector"
 import { TargetRoleEditor } from "../components/jobs/TargetRoleEditor"
 import {
   createEmptyResultRefinement,
@@ -89,13 +94,6 @@ function profileWithoutResumeText(profile: UserProfile | null): UserProfile | nu
   return compact
 }
 
-// 搜尋地點（縣市，對應後端 app/sources/regions.py）：搜尋前選定、所有來源一致生效；不選＝全台。
-const COUNTIES = [
-  "台北市", "新北市", "桃園市", "台中市", "台南市", "高雄市",
-  "基隆市", "新竹縣市", "苗栗縣", "彰化縣", "南投縣", "雲林縣",
-  "嘉義縣市", "屏東縣", "宜蘭縣", "花蓮縣", "台東縣",
-]
-
 function mergeSource(arr: SourceStat[], ev: { source: string; count: number; blocked: boolean }): SourceStat[] {
   const idx = arr.findIndex((x) => x.source === ev.source)
   if (idx < 0) return [...arr, { source: ev.source, count: ev.count, blocked: ev.blocked }]
@@ -109,6 +107,7 @@ export function JobSearchView(
     onPick,
     onProfile,
     activeProfile,
+    preferences,
     formOpen,
     setFormOpen,
     onHasResults,
@@ -119,6 +118,7 @@ export function JobSearchView(
     onPick: (jd: string, profile?: UserProfile | null, match?: JobMatch | null) => void
     onProfile?: (p: UserProfile, meta?: { label?: string; resumeLabel?: string }) => void
     activeProfile?: CandidateProfile | null
+    preferences?: Preferences
     formOpen: boolean                    // 搜尋表單是否展開（提升到 App，收合鈕放右上角）
     setFormOpen: (v: boolean) => void
     onHasResults?: (v: boolean) => void  // 回報是否已有結果，App 才知道要不要顯示收合鈕
@@ -159,9 +159,9 @@ export function JobSearchView(
   const [file, setFile] = useState<File | null>(null)
   const [resumeTextOpen, setResumeTextOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
-  const [allRegionsOpen, setAllRegionsOpen] = useState(false)
   const [searchedCompanies, setSearchedCompanies] = useState<string[]>([])
   const [pages, setPages] = useState(2)  // 每個來源抓幾頁（越多越全、但越慢）
+  const [minExperienceYears, setMinExperienceYears] = useState("")
   const [maxExperienceYears, setMaxExperienceYears] = useState("")
   const [salaryUnit, setSalaryUnit] = useState<SalaryUnit>("monthly")
   const [minSalary, setMinSalary] = useState("")
@@ -174,9 +174,40 @@ export function JobSearchView(
   const abortRef = useRef<AbortController | null>(null)  // 取消上一個未完成的搜尋
   const previewSeqRef = useRef(0)
   const targetRolesEditedRef = useRef(false)
+  const regionsEditedRef = useRef(false)
+  const scopeFiltersEditedRef = useRef(false)
   const taskIdRef = useRef("")
   const stoppingRef = useRef(false)
   const scopePanelId = useId()
+
+  // 同步個人化偏好的預設搜尋條件（地點、年資、薪資；若本次尚未手動更改則自動套用）。
+  useEffect(() => {
+    if (!preferences) return
+    if (Array.isArray(preferences.preferred_regions) && !regionsEditedRef.current) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRegions(preferences.preferred_regions)
+    }
+    if (!scopeFiltersEditedRef.current) {
+      if (typeof preferences.preferred_min_experience_years === "string") {
+        setMinExperienceYears(preferences.preferred_min_experience_years)
+      }
+      if (typeof preferences.preferred_max_experience_years === "string") {
+        setMaxExperienceYears(preferences.preferred_max_experience_years)
+      }
+      if (preferences.preferred_salary_unit === "monthly" || preferences.preferred_salary_unit === "annual") {
+        setSalaryUnit(preferences.preferred_salary_unit)
+      }
+      if (typeof preferences.preferred_min_salary === "string") {
+        setMinSalary(preferences.preferred_min_salary)
+      }
+      if (typeof preferences.preferred_max_salary === "string") {
+        setMaxSalary(preferences.preferred_max_salary)
+      }
+      if (typeof preferences.preferred_include_unknown_salary === "boolean") {
+        setIncludeUnknownSalary(preferences.preferred_include_unknown_salary)
+      }
+    }
+  }, [preferences])
 
   // 還原上次搜尋結果：重新整理 / 重開不必重找（僅開啟時還原一次，是 effect 正當用途）。
   useEffect(() => {
@@ -195,12 +226,16 @@ export function JobSearchView(
       if (typeof s.fallback === "boolean") setFallback(s.fallback)
       if (Array.isArray(s.searchedCompanies)) setSearchedCompanies(s.searchedCompanies)
       if (typeof s.pages === "number") setPages(Math.min(s.pages, maxSearchPages))
+      if (typeof s.minExperienceYears === "string") setMinExperienceYears(s.minExperienceYears)
       if (typeof s.maxExperienceYears === "string") setMaxExperienceYears(s.maxExperienceYears)
       if (s.salaryUnit === "monthly" || s.salaryUnit === "annual") setSalaryUnit(s.salaryUnit)
       if (typeof s.minSalary === "string") setMinSalary(s.minSalary)
       if (typeof s.maxSalary === "string") setMaxSalary(s.maxSalary)
       if (typeof s.includeUnknownSalary === "boolean") setIncludeUnknownSalary(s.includeUnknownSalary)
-      if (Array.isArray(s.regions)) setRegions(s.regions)
+      if (Array.isArray(s.regions) && s.regions.length > 0) {
+        setRegions(s.regions)
+        regionsEditedRef.current = true
+      }
       setWorkModes(normalizeWorkModeFilters(s.workModes))
       if (typeof s.includeInferredWorkMode === "boolean") {
         setIncludeInferredWorkMode(s.includeInferredWorkMode)
@@ -274,7 +309,7 @@ export function JobSearchView(
         companies, jobs, companyJobs, queries, sources,
         linkedin, fallback, searchedCompanies,
         profile: publicWeb ? profileWithoutResumeText(profile) : profile,
-        pages: Math.min(pages, maxSearchPages), regions, maxExperienceYears,
+        pages: Math.min(pages, maxSearchPages), regions, minExperienceYears, maxExperienceYears,
         salaryUnit, minSalary, maxSalary, includeUnknownSalary, workModes, includeInferredWorkMode,
         searchMode: publicWeb ? "local" : searchMode,
         resultMode: publicWeb ? "local" : resultMode,
@@ -284,7 +319,7 @@ export function JobSearchView(
       localStorage.setItem(publicWeb ? WEB_SNAP_KEY : SNAP_KEY, JSON.stringify(snapshot))
     } catch { /* localStorage 不可用/已滿則略過 */ }
   }, [done, jobs, companyJobs, queries, sources, linkedin, fallback,
-      searchedCompanies, profile, text, companies, pages, regions, maxExperienceYears,
+      searchedCompanies, profile, text, companies, pages, regions, minExperienceYears, maxExperienceYears,
       salaryUnit, minSalary, maxSalary, includeUnknownSalary, workModes, includeInferredWorkMode,
       searchMode, resultMode, skillGap, resultRefinement, targetRoles, publicWeb, maxSearchPages])
 
@@ -309,9 +344,6 @@ export function JobSearchView(
     } else if (e.key === "Backspace" && !companyInput && companies.length) {
       setCompanies((c) => c.slice(0, -1))
     }
-  }
-  function toggleRegion(k: string) {
-    setRegions((rs) => (rs.includes(k) ? rs.filter((x) => x !== k) : [...rs, k]))
   }
   function toggleWorkMode(mode: WorkModeFilter) {
     setWorkModes((modes) => (
@@ -373,6 +405,7 @@ export function JobSearchView(
     if (targetRoles.length) form.append("target_roles", targetRoles.join("\n"))
     form.append("pages", String(Math.min(pages, maxSearchPages)))
     if (regions.length) form.append("region", regions.join(","))
+    if (minExperienceYears) form.append("min_experience_years", minExperienceYears)
     if (maxExperienceYears) form.append("max_experience_years", maxExperienceYears)
     appendSalaryFilter(form, {
       unit: salaryUnit,
@@ -525,6 +558,7 @@ export function JobSearchView(
     regions,
     workModes,
     includeInferredWorkMode,
+    minExperienceYears,
     maxExperienceYears,
     salaryUnit,
     minSalary,
@@ -536,6 +570,7 @@ export function JobSearchView(
     regions,
     workModes,
     includeInferredWorkMode,
+    minExperienceYears,
     maxExperienceYears,
     salaryUnit,
     minSalary,
@@ -544,10 +579,6 @@ export function JobSearchView(
     companies,
     pages,
   ])
-  const displayedCounties = useMemo(() => {
-    if (allRegionsOpen) return COUNTIES
-    return [...new Set([...COUNTIES.slice(0, 6), ...regions])]
-  }, [allRegionsOpen, regions])
   const allMatches = useMemo(() => [...jobs, ...companyJobs], [jobs, companyJobs])
   const visibleJobs = useMemo(
     () => filterJobMatches(jobs, resultRefinement),
@@ -791,21 +822,35 @@ export function JobSearchView(
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-          <label htmlFor="experience-select" className="font-medium text-slate-700 flex items-center gap-1.5">
-            <Timer className="w-4 h-4 text-slate-400" />最高可接受要求年資
+          <label htmlFor="min-experience-select" className="font-medium text-slate-700 flex items-center gap-1.5">
+            <Timer className="w-4 h-4 text-slate-400" />要求年資條件
           </label>
           <select
+            id="min-experience-select"
+            aria-label="要求年資下限"
+            value={minExperienceYears}
+            onChange={(e) => { scopeFiltersEditedRef.current = true; setMinExperienceYears(e.target.value) }}
+            disabled={busy}
+            className="border border-slate-300 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
+          >
+            {MIN_EXPERIENCE_FILTER_OPTIONS.map((o) => (
+              <option key={o.value || "all-min"} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+          <span className="text-slate-400">–</span>
+          <select
             id="experience-select"
+            aria-label="要求年資上限"
             value={maxExperienceYears}
-            onChange={(e) => setMaxExperienceYears(e.target.value)}
+            onChange={(e) => { scopeFiltersEditedRef.current = true; setMaxExperienceYears(e.target.value) }}
             disabled={busy}
             className="border border-slate-300 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
           >
             {EXPERIENCE_FILTER_OPTIONS.map((o) => (
-              <option key={o.value || "all"} value={o.value}>{o.label}</option>
+              <option key={o.value || "all-max"} value={o.value}>{o.label}</option>
             ))}
           </select>
-          <span className="text-xs text-slate-400">只排除明確高於門檻的職缺；未標示年資者會保留。</span>
+          <span className="text-xs text-slate-400">可單獨選「≥ 幾年」或「≤ 幾年」，或兩者併用；未標示年資者會保留。</span>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
@@ -815,7 +860,7 @@ export function JobSearchView(
           <select
             id="salary-unit-select"
             value={salaryUnit}
-            onChange={(e) => setSalaryUnit(e.target.value as SalaryUnit)}
+            onChange={(e) => { scopeFiltersEditedRef.current = true; setSalaryUnit(e.target.value as SalaryUnit) }}
             disabled={busy}
             className="border border-slate-300 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
           >
@@ -828,7 +873,7 @@ export function JobSearchView(
             step="1000"
             inputMode="numeric"
             value={minSalary}
-            onChange={(e) => setMinSalary(e.target.value)}
+            onChange={(e) => { scopeFiltersEditedRef.current = true; setMinSalary(e.target.value) }}
             disabled={busy}
             placeholder={salaryUnit === "annual" ? "最低年薪" : "最低月薪"}
             className="w-28 border border-slate-300 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
@@ -840,7 +885,7 @@ export function JobSearchView(
             step="1000"
             inputMode="numeric"
             value={maxSalary}
-            onChange={(e) => setMaxSalary(e.target.value)}
+            onChange={(e) => { scopeFiltersEditedRef.current = true; setMaxSalary(e.target.value) }}
             disabled={busy}
             placeholder={salaryUnit === "annual" ? "最高年薪" : "最高月薪"}
             className="w-28 border border-slate-300 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-50"
@@ -849,7 +894,7 @@ export function JobSearchView(
             <input
               type="checkbox"
               checked={includeUnknownSalary}
-              onChange={(e) => setIncludeUnknownSalary(e.target.checked)}
+              onChange={(e) => { scopeFiltersEditedRef.current = true; setIncludeUnknownSalary(e.target.checked) }}
               disabled={busy}
               className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-300 disabled:opacity-50"
             />
@@ -917,32 +962,17 @@ export function JobSearchView(
 
         <div className="order-2 mt-4">
           <label className="text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-1.5">
-            <MapPin className="w-4 h-4 text-slate-400" />搜尋地點（選填、可多選；不選＝全台）
+            <MapPin className="w-4 h-4 text-slate-400" />搜尋地點（選填、可多選；不選＝台灣全區）
           </label>
-          <div className="flex flex-wrap gap-1.5">
-            <button type="button" onClick={() => setRegions([])} disabled={busy} aria-pressed={regions.length === 0}
-              className={`px-2.5 py-1 rounded-lg border text-xs transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:opacity-50 ${
-                regions.length === 0 ? "bg-brand-600 text-white border-brand-600" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50"
-              }`}>不限縣市</button>
-            {displayedCounties.map((c) => {
-              const on = regions.includes(c)
-              return (
-                <button key={c} type="button" onClick={() => toggleRegion(c)} disabled={busy} aria-pressed={on}
-                  className={`px-2.5 py-1 rounded-lg border text-xs transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:opacity-50 ${
-                    on ? "bg-brand-600 text-white border-brand-600" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50"
-                  }`}>{c}</button>
-              )
-            })}
-            <button
-              type="button"
-              onClick={() => setAllRegionsOpen((open) => !open)}
-              disabled={busy}
-              className="px-2.5 py-1 text-xs font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
-            >
-              {allRegionsOpen ? "收起其他縣市" : `其他 ${COUNTIES.length - 6} 個縣市`}
-            </button>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">選了縣市就只找那些地區的職缺，所有來源一致生效（104 直接從來源端篩，其餘來源依職缺地點過濾）。</p>
+          <RegionSelector
+            regions={regions}
+            onChange={(next) => {
+              regionsEditedRef.current = true
+              setRegions(next)
+            }}
+            disabled={busy}
+          />
+          <p className="text-xs text-slate-400 mt-1">台灣縣市會於 104 來源端及結果端同步篩選；海外地區會透過 LinkedIn 對應國家搜尋並於結果端依地點過濾。也可在「個人化」分頁儲存預設地點。</p>
         </div>
         </div>
 

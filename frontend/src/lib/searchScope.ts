@@ -5,6 +5,7 @@ export interface SearchScopeState {
   regions: string[]
   workModes: WorkModeFilter[]
   includeInferredWorkMode: boolean
+  minExperienceYears?: string
   maxExperienceYears: string
   salaryUnit: SalaryUnit
   minSalary: string
@@ -50,9 +51,17 @@ export function describeSearchScope(state: SearchScopeState): SearchScopeDescrip
     items.push(range ? `${unit} ${range}` : "只看有薪資職缺")
   }
 
-  if (state.maxExperienceYears.trim()) {
+  const minExp = state.minExperienceYears?.trim() || ""
+  const maxExp = state.maxExperienceYears.trim()
+  if (minExp && maxExp) {
     activeCount += 1
-    items.push(`要求年資 ≤ ${state.maxExperienceYears} 年`)
+    items.push(`要求年資 ${minExp}–${maxExp} 年`)
+  } else if (minExp) {
+    activeCount += 1
+    items.push(`要求年資 ≥ ${minExp} 年`)
+  } else if (maxExp) {
+    activeCount += 1
+    items.push(`要求年資 ≤ ${maxExp} 年`)
   }
 
   if (state.companies.length) {

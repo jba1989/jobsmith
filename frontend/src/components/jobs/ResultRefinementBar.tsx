@@ -4,7 +4,10 @@ import type { JobMatch } from "../../types"
 import { SRC_LABEL } from "../../lib/sources"
 import { Card } from "../../ui/Card"
 import { ChevronDown, Settings2, X } from "../../ui/icons"
-import { EXPERIENCE_FILTER_OPTIONS } from "./experience"
+import {
+  EXPERIENCE_FILTER_OPTIONS,
+  MIN_EXPERIENCE_FILTER_OPTIONS,
+} from "./experience"
 import { FIT_FILTERS } from "./fitFilter"
 import { salaryFilterActive } from "./salaryFilter"
 import {
@@ -129,6 +132,16 @@ export function ResultRefinementBar(
       remove: () => patch({ minFit: 0 }),
     })
   }
+  if (value.minExperienceYears !== "") {
+    const label = MIN_EXPERIENCE_FILTER_OPTIONS.find(
+      (option) => option.value === value.minExperienceYears,
+    )?.label
+    activeChips.push({
+      key: "min-experience",
+      label: label || `年資下限 ${value.minExperienceYears} 年`,
+      remove: () => patch({ minExperienceYears: "" }),
+    })
+  }
   if (value.maxExperienceYears !== "") {
     const label = EXPERIENCE_FILTER_OPTIONS.find(
       (option) => option.value === value.maxExperienceYears,
@@ -249,24 +262,37 @@ export function ResultRefinementBar(
                 type="search"
                 value={value.location}
                 onChange={(event) => patch({ location: event.target.value })}
-                placeholder="例如：台北、新竹、台灣"
+                placeholder="例如：台北、東京、美國、荷蘭"
                 className={fieldClass}
               />
             </label>
-            <label className="block">
+            <div>
               <span className="mb-1 block text-xs font-medium text-slate-600">
-                最高可接受要求年資
+                要求年資篩選
               </span>
-              <select
-                value={value.maxExperienceYears}
-                onChange={(event) => patch({ maxExperienceYears: event.target.value })}
-                className={fieldClass}
-              >
-                {EXPERIENCE_FILTER_OPTIONS.map((option) => (
-                  <option key={option.value || "all"} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  aria-label="要求年資下限"
+                  value={value.minExperienceYears}
+                  onChange={(event) => patch({ minExperienceYears: event.target.value })}
+                  className={fieldClass}
+                >
+                  {MIN_EXPERIENCE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value || "all-min"} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="要求年資上限"
+                  value={value.maxExperienceYears}
+                  onChange={(event) => patch({ maxExperienceYears: event.target.value })}
+                  className={fieldClass}
+                >
+                  {EXPERIENCE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value || "all-max"} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
           <div className="mt-3">
