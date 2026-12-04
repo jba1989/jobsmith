@@ -1,8 +1,27 @@
-import { useEffect } from "react"
+import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { Contribution } from "../../types"
 import { Badge } from "../../ui/Badge"
 import { BookOpen, ExternalLink, X } from "../../ui/icons"
+
+const DRAWER_WIDTH_KEY = "jobsmith.seniorStoryDrawer.width"
+const DEFAULT_WIDTH = 608
+const MIN_WIDTH = 360
+
+function clampDrawerWidth(width: number): number {
+  const maxW = typeof window !== "undefined" ? Math.max(480, Math.floor(window.innerWidth * 0.92)) : 1200
+  return Math.min(maxW, Math.max(MIN_WIDTH, Math.round(width)))
+}
+
+function loadSavedWidth(): number {
+  try {
+    const raw = localStorage.getItem(DRAWER_WIDTH_KEY)
+    const parsed = raw ? Number(raw) : NaN
+    return Number.isFinite(parsed) && parsed > 0 ? clampDrawerWidth(parsed) : DEFAULT_WIDTH
+  } catch {
+    return DEFAULT_WIDTH
+  }
+}
 
 const VALUE_LABELS: Record<number, string> = {
   5: "核心代表作",
@@ -32,6 +51,11 @@ export function SeniorStoryDrawer(
     onClose: () => void
   },
 ) {
+  const [width, setWidth] = useState<number>(() => loadSavedWidth())
+  const [isResizing, setIsResizing] = useState(false)
+  const widthRef = useRef(width)
+  widthRef.current = width
+
   useEffect(() => {
     if (!item) return
     const onKey = (e: KeyboardEvent) => {
@@ -40,6 +64,45 @@ export function SeniorStoryDrawer(
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [item, onClose])
+
+  function startResize(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault()
+    e.stopPropagation()
+    setIsResizing(true)
+    const prevUserSelect = document.body.style.userSelect
+    const prevCursor = document.body.style.cursor
+    document.body.style.userSelect = "none"
+    document.body.style.cursor = "col-resize"
+
+    const onMove = (ev: PointerEvent) => {
+      const next = clampDrawerWidth(window.innerWidth - ev.clientX)
+      widthRef.current = next
+      setWidth(next)
+    }
+    const onUp = () => {
+      document.body.style.userSelect = prevUserSelect
+      document.body.style.cursor = prevCursor
+      setIsResizing(false)
+      try {
+        localStorage.setItem(DRAWER_WIDTH_KEY, String(widthRef.current))
+      } catch { /* ignore storage errors */ }
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+    }
+
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+  }
+
+  function resetWidth() {
+    const next = clampDrawerWidth(DEFAULT_WIDTH)
+    setWidth(next)
+    try {
+      localStorage.setItem(DRAWER_WIDTH_KEY, String(next))
+    } catch { /* ignore */ }
+  }
 
   if (!item) return null
 
@@ -57,9 +120,28 @@ export function SeniorStoryDrawer(
       aria-label="Senior 面試素材"
     >
       <aside
-        className="w-full sm:w-[min(92vw,38rem)] h-full bg-white shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden"
+        style={{ width: `${width}px` }}
+        className={`relative max-w-[100vw] sm:max-w-[92vw] h-full bg-white shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden ${
+          isResizing ? "select-none" : ""
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Left-edge Resize Handle (Desktop) */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖曳調整側邊欄寬度（雙擊重設）"
+          title="拖曳調整寬度（雙擊重設預設寬度）"
+          onPointerDown={startResize}
+          onDoubleClick={resetWidth}
+          className="hidden sm:flex items-center justify-center absolute left-0 top-0 bottom-0 w-2.5 -ml-1 cursor-col-resize group z-20"
+        >
+          <span
+            className={`w-1 h-12 rounded-full transition ${
+              isResizing ? "bg-brand-600" : "bg-slate-300/70 group-hover:bg-brand-500"
+            }`}
+          />
+        </div>
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
           <div className="flex items-center gap-2.5 min-w-0">
