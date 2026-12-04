@@ -177,20 +177,23 @@ export function ResumeDoc(
           {matchedBullets.map(({ text, match }, i) => (
             <li key={i}>
               {match ? (
-                <button
-                  type="button"
-                  onClick={() => setDrawerItem(match)}
-                  className="text-left group rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-brand-50/70 transition inline"
-                  title="點擊查看對應的 Senior 面試素材"
-                >
-                  <span className="group-hover:text-brand-800">{text}</span>
-                  {(match.senior_story || match.story) && (
-                    <span className="no-print ml-1.5 inline-flex items-center gap-1 align-middle rounded-full bg-brand-100 text-brand-700 px-2 py-0.5 text-[11px] font-medium group-hover:bg-brand-200 transition">
-                      <BookOpen className="w-3 h-3" />
-                      Senior 故事
-                    </span>
-                  )}
-                </button>
+                <>
+                  <span className="hidden print:inline">{text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerItem(match)}
+                    className="no-print text-left group rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-brand-50/70 transition inline"
+                    title="點擊查看對應的 Senior 面試素材"
+                  >
+                    <span className="group-hover:text-brand-800">{text}</span>
+                    {(match.senior_story || match.story) && (
+                      <span className="select-none ml-1.5 inline-flex items-center gap-1 align-middle rounded-full bg-brand-100 text-brand-700 px-2 py-0.5 text-[11px] font-medium group-hover:bg-brand-200 transition">
+                        <BookOpen className="w-3 h-3" />
+                        Senior 故事
+                      </span>
+                    )}
+                  </button>
+                </>
               ) : (
                 text
               )}
