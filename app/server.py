@@ -1274,6 +1274,36 @@ def export_docx(pkg: dict = Body(...)):
     )
 
 
+@app.post("/api/export/markdown")
+def export_markdown(pkg: dict = Body(...)):
+    """把（可能已編輯的）投遞包轉成 Notion Style Markdown 下載。"""
+    from app.export.markdown_export import build_markdown
+    try:
+        text = build_markdown(pkg or {})
+    except Exception:
+        return JSONResponse({"error": "匯出失敗，請重試。"}, status_code=400)
+    return Response(
+        content=text.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="CL-Resume.md"'},
+    )
+
+
+@app.post("/api/export/pdf")
+def export_pdf(pkg: dict = Body(...)):
+    """依 Notion Resume PDF Style Guide 直接產出 A4 履歷 PDF 下載。"""
+    from app.export.pdf_export import build_resume_pdf
+    try:
+        data = build_resume_pdf(pkg or {})
+    except Exception:
+        return JSONResponse({"error": "匯出失敗，請重試。"}, status_code=400)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="CL-Resume.pdf"'},
+    )
+
+
 def _backend_available(name: str) -> bool:
     """偵測該後端是否可用：CLI 看執行檔；local/BYOK 看必要設定；anthropic 看金鑰。"""
     from app.llm_cli import _find_cli  # 與實際呼叫共用同一套尋找邏輯（含常見安裝路徑）
