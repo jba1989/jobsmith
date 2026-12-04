@@ -495,7 +495,7 @@ export function WorkContributionsView({ active }: { active: boolean }) {
                                   {item.senior_story && (
                                     <Badge tone="brand">
                                       <BookOpen className="w-3 h-3" />
-                                      Senior 故事
+                                      亮點
                                     </Badge>
                                   )}
                                   {item.project && (
