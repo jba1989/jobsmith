@@ -96,7 +96,7 @@ export function WorkContributionsView({ active }: { active: boolean }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
-  const [selectedVal, setSelectedVal] = useState<number | "all">("all")
+  const [selectedVals, setSelectedVals] = useState<number[]>([])
   const [seniorOnly, setSeniorOnly] = useState(false)
   const [collapsedCompanies, setCollapsedCompanies] = useState<Record<string, boolean>>({})
   const [expandedStories, setExpandedStories] = useState<Record<number, boolean>>({})
@@ -131,7 +131,7 @@ export function WorkContributionsView({ active }: { active: boolean }) {
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
     return items.filter((item) => {
-      if (selectedVal !== "all" && item.value !== selectedVal) return false
+      if (selectedVals.length > 0 && !selectedVals.includes(item.value)) return false
       if (seniorOnly && !item.senior_story) return false
       if (q) {
         const hay = [
@@ -149,7 +149,7 @@ export function WorkContributionsView({ active }: { active: boolean }) {
       }
       return true
     })
-  }, [items, searchTerm, selectedVal, seniorOnly])
+  }, [items, searchTerm, selectedVals, seniorOnly])
 
   const grouped = useMemo(() => {
     const order: string[] = []
@@ -176,6 +176,12 @@ export function WorkContributionsView({ active }: { active: boolean }) {
     }),
     [filtered, grouped],
   )
+
+  function toggleValFilter(val: number) {
+    setSelectedVals((prev) =>
+      prev.includes(val) ? prev.filter((v) => v !== val) : [...prev, val],
+    )
+  }
 
   function toggleCompany(company: string) {
     setCollapsedCompanies((prev) => ({ ...prev, [company]: !prev[company] }))
@@ -345,20 +351,33 @@ export function WorkContributionsView({ active }: { active: boolean }) {
 
         <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap pb-0.5 sm:pb-0">
           <span className="text-xs text-slate-500 mr-1">價值：</span>
-          {(["all", 5, 4, 3, 2, 1] as const).map((val) => {
-            const isSelected = selectedVal === val
+          <button
+            type="button"
+            aria-pressed={selectedVals.length === 0}
+            onClick={() => setSelectedVals([])}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+              selectedVals.length === 0
+                ? "bg-brand-600 text-white"
+                : "bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            全部
+          </button>
+          {([5, 4, 3, 2, 1] as const).map((val) => {
+            const isSelected = selectedVals.includes(val)
             return (
               <button
-                key={String(val)}
+                key={val}
                 type="button"
-                onClick={() => setSelectedVal(val)}
+                aria-pressed={isSelected}
+                onClick={() => toggleValFilter(val)}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
                   isSelected
                     ? "bg-brand-600 text-white"
                     : "bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100"
                 }`}
               >
-                {val === "all" ? "全部" : `${val}★`}
+                {val}★
               </button>
             )
           })}
