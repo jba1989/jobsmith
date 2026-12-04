@@ -1,14 +1,16 @@
-import type { ComponentType, ReactNode } from "react"
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react"
 import type {
   MatchReport, CompanyBrief, TailoredResume, CoverLetter, InterviewKit, CritiqueReport,
-  PackageArtifact,
+  PackageArtifact, Contribution,
 } from "../../types"
+import { matchContributionForBullet } from "../../lib/contributionMatch"
+import { SeniorStoryDrawer } from "./SeniorStoryDrawer"
 import { ScoreRing } from "../ScoreRing"
 import { Card } from "../../ui/Card"
 import { Badge } from "../../ui/Badge"
 import {
   Target, Building2, FileText, Mail, MessageSquare, ShieldCheck,
-  CheckCircle2, AlertTriangle,
+  CheckCircle2, AlertTriangle, BookOpen,
 } from "../../ui/icons"
 
 type Tone = "brand" | "emerald" | "amber" | "rose" | "slate"
@@ -110,6 +112,37 @@ export function ResumeDoc(
   const blistText = bullets ?? r.bullets.join("\n")
   const blist = blistText.split("\n").filter((b) => b.trim())
   const editable = Boolean(onSummary || onBullets)  // 工作台給 handler → 可編輯；歷史檢視沒給 → 唯讀
+
+  const [contributions, setContributions] = useState<Contribution[]>([])
+  const [drawerItem, setDrawerItem] = useState<Contribution | null>(null)
+
+  useEffect(() => {
+    let active = true
+    fetch("/api/contributions")
+      .then((res) => (res.ok ? res.json() : { contributions: [] }))
+      .then((data) => {
+        if (active) setContributions(data.contributions || [])
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  const matchedBullets = useMemo(
+    () => blist.map((b) => ({ text: b, match: matchContributionForBullet(b, contributions) })),
+    [blist, contributions],
+  )
+  const matchedUnique = useMemo(() => {
+    const seen = new Set<number>()
+    const out: Contribution[] = []
+    for (const { match } of matchedBullets) {
+      if (match && !seen.has(match.id)) {
+        seen.add(match.id)
+        out.push(match)
+      }
+    }
+    return out
+  }, [matchedBullets])
+
   return (
     <Section icon={FileText} title="客製履歷">
       {/* 螢幕：直接可編輯（不需切換按鈕） */}
@@ -119,18 +152,62 @@ export function ResumeDoc(
             onChange={(e) => onSummary?.(e.target.value)} placeholder="專業摘要" />
           <textarea className={`${EDIT_CLS} h-32`} value={blistText} aria-label="履歷重點（一行一個）"
             onChange={(e) => onBullets?.(e.target.value)} placeholder="一行一個重點…" />
+          {matchedUnique.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-xs text-slate-500">對應面試素材：</span>
+              {matchedUnique.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setDrawerItem(c)}
+                  className="inline-flex items-center gap-1 rounded-full bg-brand-50 text-brand-700 border border-brand-200 px-2.5 py-0.5 text-xs font-medium hover:bg-brand-100 transition"
+                >
+                  <BookOpen className="w-3 h-3" />
+                  <span className="truncate max-w-[220px]">{c.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {/* 唯讀排版：列印時用（可編輯時），或歷史檢視時直接顯示 */}
       <div className={editable ? "hidden print:block" : ""}>
         <p className="text-sm font-medium mb-2 text-slate-800">{sum}</p>
-        <ul className="list-disc pl-5 text-sm space-y-1 text-slate-700">
-          {blist.map((b, i) => <li key={i}>{b}</li>)}
+        <ul className="list-disc pl-5 text-sm space-y-1.5 text-slate-700">
+          {matchedBullets.map(({ text, match }, i) => (
+            <li key={i}>
+              {match ? (
+                <button
+                  type="button"
+                  onClick={() => setDrawerItem(match)}
+                  className="text-left group rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-brand-50/70 transition inline"
+                  title="點擊查看對應的 Senior 面試素材"
+                >
+                  <span className="group-hover:text-brand-800">{text}</span>
+                  {(match.senior_story || match.story) && (
+                    <span className="no-print ml-1.5 inline-flex items-center gap-1 align-middle rounded-full bg-brand-100 text-brand-700 px-2 py-0.5 text-[11px] font-medium group-hover:bg-brand-200 transition">
+                      <BookOpen className="w-3 h-3" />
+                      Senior 故事
+                    </span>
+                  )}
+                </button>
+              ) : (
+                text
+              )}
+            </li>
+          ))}
         </ul>
       </div>
       {r.ats_keywords_hit.length > 0 && (<><Label>ATS 命中</Label><Tags items={r.ats_keywords_hit} tone="emerald" /></>)}
       {r.ats_keywords_missing.length > 0 && (<><Label>ATS 尚缺</Label><Tags items={r.ats_keywords_missing} tone="amber" /></>)}
       {r.notes && <p className="text-xs text-slate-500 mt-3">{r.notes}</p>}
+
+      <SeniorStoryDrawer
+        item={drawerItem}
+        allContributions={contributions}
+        onSelect={setDrawerItem}
+        onClose={() => setDrawerItem(null)}
+      />
     </Section>
   )
 }
