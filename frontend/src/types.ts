@@ -90,6 +90,32 @@ export interface JobPosting {
   work_mode?: "remote" | "hybrid" | "onsite" | "unknown";
   work_mode_origin?: "source" | "inferred" | "unknown";
 }
+export interface SourceCompanyInfo {
+  industry?: string;
+  description?: string;
+  product?: string;
+  employees?: string;
+  company_url?: string;
+}
+export interface StructuredJD {
+  salary: string;
+  benefits: string[];
+  work_description: string[];
+  requirements: string[];
+  nice_to_have: string[];
+  work_mode_note: string;
+  company_summary: string;
+  formatter_mode?: "llm" | "rule";
+}
+export interface JobDetailData {
+  title: string;
+  company: string;
+  text: string;
+  source: string;
+  company_info?: SourceCompanyInfo | null;
+  structured_jd?: StructuredJD | null;
+  cached?: boolean;
+}
 export interface JobMatch {
   job: JobPosting; fit_score: number; matched: string[]; gaps: string[]; reason: string;
   ranking_mode?: "local" | "ai" | null;

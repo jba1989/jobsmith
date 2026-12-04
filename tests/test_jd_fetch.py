@@ -172,3 +172,77 @@ def test_guarded_read_pins_validated_address(monkeypatch):
     assert jd_fetch.httpx.URL(seen["url"]).host == public_ip
     assert seen["stream_kwargs"]["headers"]["Host"] == "jobs.example.test"
     assert seen["stream_kwargs"]["extensions"]["sni_hostname"] == "jobs.example.test"
+
+
+def test_extracts_104_company_info(monkeypatch):
+    job_payload = {"data": {
+        "header": {
+            "jobName": "AI Engineer",
+            "custName": "Acme AI",
+            "custUrl": "https://www.104.com.tw/company/comp999",
+        },
+        "industry": "電腦軟體服務業",
+        "jobDetail": {"jobDescription": "Build RAG pipelines and agent workflows in Python for enterprise users."},
+        "condition": {"workExp": "2年以上"},
+    }}
+    comp_payload = {"data": {
+        "indcat": "軟體及網路相關業",
+        "profile": "專注於企業級 AI 知識管理與自動化平台。",
+        "product": "Enterprise RAG Studio、Agent Copilot",
+        "empNo": "50人",
+    }}
+
+    def fake_get(url, referer=None):
+        if "company/ajax/content" in url:
+            return _FakeResp(comp_payload)
+        return _FakeResp(job_payload)
+
+    monkeypatch.setattr(jd_fetch, "http_get", fake_get)
+    res = jd_fetch.fetch_jd("https://www.104.com.tw/job/abc999")
+    assert res.company_info is not None
+    assert res.company_info["industry"] == "軟體及網路相關業"
+    assert "企業級 AI" in res.company_info["description"]
+    assert "Enterprise RAG Studio" in res.company_info["product"]
+    assert res.company_info["employees"] == "50人"
+
+
+def test_extracts_cake_next_data_and_company_info(monkeypatch):
+    next_data = {
+        "props": {
+            "pageProps": {
+                "job": {
+                    "title": "Senior Backend Engineer",
+                    "description": "<p>Design scalable APIs and distributed services using Python and Go.</p>",
+                    "requirements": "<p>3+ years backend experience with PostgreSQL and Redis.</p>",
+                },
+                "page": {
+                    "name": "Cake Tech",
+                    "industries": [{"name": "Internet"}, {"name": "SaaS"}],
+                    "description": "<p>Building modern developer tooling for APAC teams.</p>",
+                    "websiteUrl": "https://caketech.example.com",
+                },
+            }
+        }
+    }
+    import json as _json
+    html = f'<html><body><script id="__NEXT_DATA__" type="application/json">{_json.dumps(next_data)}</script></body></html>'
+    monkeypatch.setattr(jd_fetch, "_http_html", lambda url: html)
+    res = jd_fetch.fetch_jd("https://www.cake.me/companies/cake-tech/jobs/senior-backend")
+    assert res.source == "cake"
+    assert res.title == "Senior Backend Engineer"
+    assert res.company == "Cake Tech"
+    assert "Design scalable APIs" in res.text
+    assert res.company_info is not None
+    assert res.company_info["industry"] == "Internet、SaaS"
+    assert "developer tooling" in res.company_info["description"]
+
+
+def test_104_rate_limited_sets_flag(monkeypatch):
+    class _RateLimitedResp:
+        ok = False
+        status_code = 429
+
+    monkeypatch.setattr(jd_fetch, "http_get", lambda url, referer=None: _RateLimitedResp())
+    with pytest.raises(jd_fetch.JDFetchError) as exc_info:
+        jd_fetch.fetch_jd("https://www.104.com.tw/job/xyz429")
+    assert exc_info.value.rate_limited is True

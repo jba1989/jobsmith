@@ -270,6 +270,43 @@ def test_research_structured_uses_claude_cli(monkeypatch):
     assert calls["model"] == "sonnet"
 
 
+def test_research_structured_uses_agy_and_codex_with_low_effort_for_cheap(monkeypatch):
+    import app.llm_cli as cli
+
+    seen = {}
+
+    class FakeStructured:
+        def invoke(self, messages):
+            return "CLI_RESEARCH_OK"
+
+    class FakeAgy:
+        def __init__(self, tier, **kwargs):
+            seen["agy"] = (tier, kwargs)
+
+        def with_structured_output(self, schema):
+            return FakeStructured()
+
+    class FakeCodex:
+        def __init__(self, tier, **kwargs):
+            seen["codex"] = (tier, kwargs)
+
+        def with_structured_output(self, schema):
+            return FakeStructured()
+
+    monkeypatch.setattr(cli, "AgyCLIChat", FakeAgy)
+    monkeypatch.setattr(cli, "CodexCLIChat", FakeCodex)
+
+    m_agy = _reload(monkeypatch, "agy_cli")
+    assert m_agy.research_structured(object, [("human", "x")], tier="cheap") == "CLI_RESEARCH_OK"
+    assert seen["agy"][0] == "cheap"
+    assert seen["agy"][1]["effort"] == "low"
+
+    m_codex = _reload(monkeypatch, "codex_cli")
+    assert m_codex.research_structured(object, [("human", "x")], tier="cheap") == "CLI_RESEARCH_OK"
+    assert seen["codex"][0] == "cheap"
+    assert seen["codex"][1]["effort"] == "low"
+
+
 def test_api_structured_wrapper_reports_empty_response():
     class EmptyStructured:
         def invoke(self, messages):

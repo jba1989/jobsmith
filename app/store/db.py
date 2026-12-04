@@ -44,6 +44,16 @@ def _init(conn: sqlite3.Connection) -> None:
         "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, label TEXT, resume_label TEXT, "
         "candidate_name TEXT, overall_score INTEGER, assessment_mode TEXT, fallback_reason TEXT, "
         "profile_json TEXT, assessment_json TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS job_detail_cache("
+        "url TEXT PRIMARY KEY, source TEXT, title TEXT, company TEXT, "
+        "jd_text TEXT, company_info_json TEXT, structured_jd_json TEXT, fetched_at REAL)")
+    job_cols = {r[1] for r in conn.execute("PRAGMA table_info(job_detail_cache)").fetchall()}
+    if "structured_jd_json" not in job_cols:
+        conn.execute("ALTER TABLE job_detail_cache ADD COLUMN structured_jd_json TEXT")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS company_cache("
+        "cache_key TEXT PRIMARY KEY, company TEXT, info_json TEXT, fetched_at REAL)")
     conn.commit()
 
 
