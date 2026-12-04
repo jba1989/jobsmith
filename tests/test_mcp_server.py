@@ -6,6 +6,7 @@ import asyncio
 import pytest
 
 from app import mcp_server
+from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
 from app.store import memory as _memory
@@ -18,10 +19,12 @@ def _reset_store():
     _memory.clear_memory()
     _searches.delete_all_searches()
     _history.delete_all_packages()
+    _contributions.delete_all_contributions()
     yield
     _memory.clear_memory()
     _searches.delete_all_searches()
     _history.delete_all_packages()
+    _contributions.delete_all_contributions()
 
 
 def test_mcp_registers_expected_tools():
@@ -42,6 +45,11 @@ def test_mcp_registers_expected_tools():
         "save_package",
         "approve_package",
         "delete_package",
+        "list_contributions",
+        "get_contribution",
+        "save_contribution",
+        "import_contributions",
+        "delete_contribution",
     }
     assert expected.issubset(names)
 
@@ -162,3 +170,95 @@ def test_mcp_call_tool_protocol_dispatch():
     mem = mcp_server.get_memory()
     assert mem["profile"]["name"] == "陳小華"
     assert mem["profile"]["skills"] == ["React", "Python"]
+
+
+def test_mcp_contributions_import_and_crud():
+    imp = mcp_server.import_contributions([
+        {
+            "company": "Synology",
+            "project": "syno_mrp",
+            "value": 5,
+            "senior_story": True,
+            "title": "BOM 查詢兩階段重寫",
+            "impact": "從 3000ms 降至個位數 ms",
+            "categories": ["效能優化"],
+            "skills": ["PostgreSQL", "Laravel"],
+            "story": {
+                "summary": "先索引後 JOIN",
+                "hooks": ["OR -> UNION 反而更糟"],
+                "qa": "LEFT JOIN + GROUP BY 導致 materialize",
+            },
+        },
+        {
+            "company": "Binflux",
+            "project": "EMR",
+            "value": 3,
+            "senior_story": False,
+            "title": "報表匯出欄位調整",
+            "skills": ["PHP"],
+        },
+    ])
+    assert imp == {"ok": True, "inserted": 2, "updated": 0, "total": 2}
+
+    # Re-import same (company, title) upserts instead of duplicating
+    imp2 = mcp_server.import_contributions([
+        {
+            "company": "Synology",
+            "value": 5,
+            "senior_story": True,
+            "title": "BOM 查詢兩階段重寫",
+            "impact": "更新後的量化數據",
+        }
+    ])
+    assert imp2 == {"ok": True, "inserted": 0, "updated": 1, "total": 2}
+
+    syn_only = mcp_server.list_contributions(company="synology", min_value=4, senior_only=True)
+    assert syn_only["total"] == 1
+    cid = syn_only["contributions"][0]["id"]
+
+    fetched = mcp_server.get_contribution(cid)
+    assert fetched["ok"] is True
+    assert fetched["contribution"]["impact"] == "更新後的量化數據"
+
+    saved = mcp_server.save_contribution(
+        company="Synology",
+        title="新增單筆貢獻",
+        value=4,
+        skills=["Docker"],
+    )
+    assert saved["ok"] is True
+    new_id = saved["contribution"]["id"]
+
+    updated = mcp_server.save_contribution(
+        company="Synology",
+        title="新增單筆貢獻（更新）",
+        value=5,
+        contribution_id=new_id,
+    )
+    assert updated["ok"] is True
+    assert updated["contribution"]["value"] == 5
+
+    assert mcp_server.delete_contribution(new_id) == {"ok": True, "id": new_id}
+    assert mcp_server.get_contribution(new_id)["ok"] is False
+
+
+def test_mcp_call_tool_import_contributions_dispatch():
+    asyncio.run(
+        mcp_server.mcp.call_tool(
+            "import_contributions",
+            {
+                "items": [
+                    {
+                        "company": "Binflux",
+                        "title": "跨院區電子表單框架",
+                        "value": 5,
+                        "senior_story": True,
+                        "skills": ["Laravel", "PHP"],
+                    }
+                ]
+            },
+        )
+    )
+    listed = mcp_server.list_contributions(company="Binflux")
+    assert listed["total"] == 1
+    assert listed["contributions"][0]["title"] == "跨院區電子表單框架"

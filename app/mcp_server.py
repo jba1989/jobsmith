@@ -6,6 +6,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from app.models import Profile
+from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
 from app.store import memory as _memory
@@ -15,7 +16,7 @@ mcp = MCPServer(
     "jobsmith",
     instructions=(
         "讀寫本機 Jobsmith 網站（SQLite）中的個人履歷（Profile）、求職偏好（Preferences）、"
-        "職缺搜尋紀錄（Searches）與投遞包歷史（Packages）。"
+        "職缺搜尋紀錄（Searches）、投遞包歷史（Packages）與工作貢獻庫（Contributions）。"
     ),
 )
 
@@ -250,6 +251,98 @@ def delete_package(package_id: int) -> dict[str, Any]:
     """依 package_id 刪除一筆投遞包紀錄。"""
     _history.delete_package(package_id)
     return {"ok": True, "id": package_id}
+
+
+@mcp.tool()
+def list_contributions(
+    company: str | None = None,
+    min_value: int | None = None,
+    senior_only: bool = False,
+) -> dict[str, Any]:
+    """列出工作貢獻庫（依價值 5→1 排序），可依公司、最低價值分數或是否為 Senior 敘事案例篩選。"""
+    rows = _contributions.list_contributions()
+    if company and company.strip():
+        target = company.strip().casefold()
+        rows = [r for r in rows if (r.get("company") or "").strip().casefold() == target]
+    if min_value is not None:
+        rows = [r for r in rows if int(r.get("value") or 0) >= min_value]
+    if senior_only:
+        rows = [r for r in rows if r.get("senior_story")]
+    return {"contributions": rows, "total": len(rows)}
+
+
+@mcp.tool()
+def get_contribution(contribution_id: int) -> dict[str, Any]:
+    """依 contribution_id 讀取單筆工作貢獻詳情（含 Impact 與 Senior 面試素材）。"""
+    item = _contributions.get_contribution(contribution_id)
+    if item is None:
+        return {"ok": False, "error": f"找不到 contribution_id={contribution_id} 的工作貢獻。"}
+    return {"ok": True, "contribution": item}
+
+
+@mcp.tool()
+def save_contribution(
+    company: str,
+    title: str,
+    role: str = "",
+    project: str = "",
+    value: int = 3,
+    senior_story: bool = False,
+    impact: str = "",
+    categories: list[str] | None = None,
+    skills: list[str] | None = None,
+    issue_url: str = "",
+    story: dict[str, Any] | None = None,
+    contribution_id: int | None = None,
+) -> dict[str, Any]:
+    """新增或更新單筆工作貢獻（value 為 1–5 價值評分；story 可含 summary、hooks、qa）。"""
+    payload: dict[str, Any] = {
+        "company": company,
+        "role": role,
+        "project": project,
+        "value": value,
+        "senior_story": senior_story,
+        "title": title,
+        "impact": impact,
+        "categories": categories or [],
+        "skills": skills or [],
+        "issue_url": issue_url,
+        "story": story,
+    }
+    if contribution_id is not None:
+        updated = _contributions.update_contribution(contribution_id, payload)
+        if updated is None:
+            return {"ok": False, "error": f"找不到 contribution_id={contribution_id} 的工作貢獻。"}
+        return {"ok": True, "contribution": updated}
+    created = _contributions.create_contribution(payload)
+    return {"ok": True, "contribution": created}
+
+
+@mcp.tool()
+def import_contributions(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """批次匯入多筆工作經歷／貢獻到 Jobsmith 工作貢獻庫（依 company + title 自動 upsert 去重）。
+
+    每筆 item 建議包含：company（必填）、title（必填）、value（1–5 整數，預設 3）、
+    role、project、senior_story（bool）、impact、categories（字串陣列）、skills（字串陣列）、
+    issue_url，以及選填的 story（{summary: str, hooks: list[str], qa: str}）。
+    """
+    if not items:
+        return {"ok": True, "inserted": 0, "updated": 0, "total": len(_contributions.list_contributions())}
+    result = _contributions.import_contributions(items)
+    return {
+        "ok": True,
+        **result,
+        "total": len(_contributions.list_contributions()),
+    }
+
+
+@mcp.tool()
+def delete_contribution(contribution_id: int) -> dict[str, Any]:
+    """依 contribution_id 刪除一筆工作貢獻。"""
+    deleted = _contributions.delete_contribution(contribution_id)
+    if not deleted:
+        return {"ok": False, "error": f"找不到 contribution_id={contribution_id} 的工作貢獻。"}
+    return {"ok": True, "id": contribution_id}
 
 
 def main() -> None:
