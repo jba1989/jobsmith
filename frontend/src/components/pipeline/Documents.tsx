@@ -1,14 +1,16 @@
-import type { ComponentType, ReactNode } from "react"
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react"
 import type {
   MatchReport, CompanyBrief, TailoredResume, CoverLetter, InterviewKit, CritiqueReport,
-  PackageArtifact,
+  PackageArtifact, Contribution,
 } from "../../types"
+import { matchContributionForBullet } from "../../lib/contributionMatch"
+import { SeniorStoryDrawer } from "./SeniorStoryDrawer"
 import { ScoreRing } from "../ScoreRing"
 import { Card } from "../../ui/Card"
 import { Badge } from "../../ui/Badge"
 import {
   Target, Building2, FileText, Mail, MessageSquare, ShieldCheck,
-  CheckCircle2, AlertTriangle,
+  CheckCircle2, AlertTriangle, BookOpen,
 } from "../../ui/icons"
 
 type Tone = "brand" | "emerald" | "amber" | "rose" | "slate"
@@ -96,7 +98,54 @@ export function CompanyCard({ c }: { c: CompanyBrief }) {
   )
 }
 
-function StructuredResumeSheet({ r }: { r: TailoredResume }) {
+function ContributionBullet(
+  {
+    text,
+    contributions,
+    onOpen,
+  }: {
+    text: string
+    contributions: Contribution[]
+    onOpen: (c: Contribution) => void
+  },
+) {
+  const match = useMemo(
+    () => matchContributionForBullet(text, contributions),
+    [text, contributions],
+  )
+  if (!match) return <>{text}</>
+  return (
+    <>
+      <span className="hidden print:inline">{text}</span>
+      <button
+        type="button"
+        onClick={() => onOpen(match)}
+        className="no-print text-left group rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-brand-50/70 transition inline"
+        title="點擊查看對應的 Senior 面試素材"
+      >
+        <span className="group-hover:text-brand-800">{text}</span>
+        {(match.senior_story || match.story) && (
+          <span className="select-none ml-1.5 inline-flex items-center gap-1 align-middle rounded-full bg-brand-100 text-brand-700 px-2 py-0.5 text-[11px] font-medium group-hover:bg-brand-200 transition">
+            <BookOpen className="w-3 h-3" />
+            Senior 故事
+          </span>
+        )}
+      </button>
+    </>
+  )
+}
+
+function StructuredResumeSheet(
+  {
+    r,
+    contributions,
+    onOpenStory,
+  }: {
+    r: TailoredResume
+    contributions: Contribution[]
+    onOpenStory: (c: Contribution) => void
+  },
+) {
   const summaries = (r.summary_paragraphs && r.summary_paragraphs.length > 0)
     ? r.summary_paragraphs
     : (r.summary ? [r.summary] : [])
@@ -146,7 +195,11 @@ function StructuredResumeSheet({ r }: { r: TailoredResume }) {
                 {exp.summary && <p className="resume-sheet-body mb-1">{exp.summary}</p>}
                 {exp.bullets.length > 0 && (
                   <ul className="resume-sheet-bullets">
-                    {exp.bullets.map((b, j) => <li key={j}>{b}</li>)}
+                    {exp.bullets.map((b, j) => (
+                      <li key={j}>
+                        <ContributionBullet text={b} contributions={contributions} onOpen={onOpenStory} />
+                      </li>
+                    ))}
                   </ul>
                 )}
               </div>
@@ -163,7 +216,11 @@ function StructuredResumeSheet({ r }: { r: TailoredResume }) {
               {proj.name && <h4 className="resume-sheet-role">{proj.name}</h4>}
               {proj.bullets.length > 0 && (
                 <ul className="resume-sheet-bullets">
-                  {proj.bullets.map((b, j) => <li key={j}>{b}</li>)}
+                  {proj.bullets.map((b, j) => (
+                    <li key={j}>
+                      <ContributionBullet text={b} contributions={contributions} onOpen={onOpenStory} />
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>
@@ -201,6 +258,38 @@ export function ResumeDoc(
     r.header || r.summary_paragraphs?.length || r.skill_groups?.length
     || r.experience_sections?.length || r.projects?.length || r.education?.length,
   )
+
+  const [contributions, setContributions] = useState<Contribution[]>([])
+  const [drawerItem, setDrawerItem] = useState<Contribution | null>(null)
+
+  useEffect(() => {
+    let active = true
+    fetch("/api/contributions")
+      .then((res) => (res.ok ? res.json() : { contributions: [] }))
+      .then((data) => {
+        if (active) setContributions(data.contributions || [])
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  const matchedUnique = useMemo(() => {
+    const allTexts = [
+      ...blist,
+      ...(r.experience_sections || []).flatMap((e) => e.bullets || []),
+      ...(r.projects || []).flatMap((p) => p.bullets || []),
+    ]
+    const seen = new Set<number>()
+    const out: Contribution[] = []
+    for (const text of allTexts) {
+      const match = matchContributionForBullet(text, contributions)
+      if (match && !seen.has(match.id)) {
+        seen.add(match.id)
+        out.push(match)
+      }
+    }
+    return out
+  }, [blist, r.experience_sections, r.projects, contributions])
   return (
     <Section icon={FileText} title="客製履歷">
       {/* 螢幕：直接可編輯（不需切換按鈕） */}
@@ -210,17 +299,37 @@ export function ResumeDoc(
             onChange={(e) => onSummary?.(e.target.value)} placeholder="專業摘要" />
           <textarea className={`${EDIT_CLS} h-32`} value={blistText} aria-label="履歷重點（一行一個）"
             onChange={(e) => onBullets?.(e.target.value)} placeholder="一行一個重點…" />
+          {matchedUnique.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-xs text-slate-500">對應面試素材：</span>
+              {matchedUnique.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setDrawerItem(c)}
+                  className="inline-flex items-center gap-1 rounded-full bg-brand-50 text-brand-700 border border-brand-200 px-2.5 py-0.5 text-xs font-medium hover:bg-brand-100 transition"
+                >
+                  <BookOpen className="w-3 h-3" />
+                  <span className="truncate max-w-[220px]">{c.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {/* 唯讀排版：列印時用（可編輯時），或歷史檢視時直接顯示 */}
       <div className={editable ? "hidden print:block" : ""}>
         {hasStructured ? (
-          <StructuredResumeSheet r={r} />
+          <StructuredResumeSheet r={r} contributions={contributions} onOpenStory={setDrawerItem} />
         ) : (
           <>
             <p className="text-sm font-medium mb-2 text-slate-800">{sum}</p>
-            <ul className="list-disc pl-5 text-sm space-y-1 text-slate-700">
-              {blist.map((b, i) => <li key={i}>{b}</li>)}
+            <ul className="list-disc pl-5 text-sm space-y-1.5 text-slate-700">
+              {blist.map((b, i) => (
+                <li key={i}>
+                  <ContributionBullet text={b} contributions={contributions} onOpen={setDrawerItem} />
+                </li>
+              ))}
             </ul>
           </>
         )}
@@ -232,6 +341,14 @@ export function ResumeDoc(
         <div className="no-print"><Label>ATS 尚缺</Label><Tags items={r.ats_keywords_missing} tone="amber" /></div>
       )}
       {r.notes && <p className="no-print text-xs text-slate-500 mt-3">{r.notes}</p>}
+
+      <SeniorStoryDrawer
+        item={drawerItem}
+        allContributions={contributions}
+        onSelect={setDrawerItem}
+        onClose={() => setDrawerItem(null)}
+      />
+>>>>>>> feat/work-contributions
     </Section>
   )
 }

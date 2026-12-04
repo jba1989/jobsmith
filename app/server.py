@@ -72,6 +72,7 @@ from app.sources import regions
 from app.sources import work_mode as work_mode_filter
 from app.sources.registry import linkedin_search_url, search_all
 from app.sources.salary import filter_jobs_by_salary, monthly_salary_bounds
+from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
 from app.store import memory as _memory
@@ -2252,6 +2253,7 @@ def privacy_data_delete():
         _searches.delete_all_searches()
         _resume_checks.delete_all_checks()
         _history.delete_all_packages()
+        _contributions.delete_all_contributions()
     return {"ok": True}
 
 
@@ -2297,6 +2299,71 @@ def history_approve(pid: int):
 def history_delete(pid: int):
     _history.delete_package(pid)
     return {"ok": True}
+
+
+class ContributionStoryBody(BaseModel):
+    summary: str = ""
+    hooks: list[str] = []
+    qa: str = ""
+
+
+class ContributionBody(BaseModel):
+    company: str
+    role: str = ""
+    project: str = ""
+    value: int = 3
+    senior_story: bool = False
+    title: str
+    impact: str = ""
+    categories: list[str] = []
+    skills: list[str] = []
+    issue_url: str = ""
+    story: ContributionStoryBody | None = None
+
+
+class ContributionsImportBody(BaseModel):
+    items: list[ContributionBody]
+
+
+@app.get("/api/contributions")
+def contributions_list():
+    return {"contributions": _contributions.list_contributions()}
+
+
+@app.post("/api/contributions")
+def contributions_create(body: ContributionBody):
+    try:
+        item = _contributions.create_contribution(body.model_dump())
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"contribution": item}
+
+
+@app.put("/api/contributions/{cid}")
+def contributions_update(cid: int, body: ContributionBody):
+    try:
+        item = _contributions.update_contribution(cid, body.model_dump())
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if item is None:
+        return JSONResponse({"error": "找不到該筆工作貢獻"}, status_code=404)
+    return {"contribution": item}
+
+
+@app.delete("/api/contributions/{cid}")
+def contributions_delete(cid: int):
+    if not _contributions.delete_contribution(cid):
+        return JSONResponse({"error": "找不到該筆工作貢獻"}, status_code=404)
+    return {"ok": True}
+
+
+@app.post("/api/contributions/import")
+def contributions_import(body: ContributionsImportBody):
+    try:
+        result = _contributions.import_contributions([item.model_dump() for item in body.items])
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"ok": True, **result}
 
 
 @app.get("/api/resume/checks")

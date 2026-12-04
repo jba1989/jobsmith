@@ -230,3 +230,26 @@ export interface EditablePackage {
   coverSubject: string;
   coverBody: string;
 }
+
+export interface ContributionStory {
+  summary: string;
+  hooks: string[];
+  qa: string;
+}
+
+export interface Contribution {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  company: string;
+  role: string;
+  project: string;
+  value: number;
+  senior_story: boolean;
+  title: string;
+  impact: string;
+  categories: string[];
+  skills: string[];
+  issue_url: string;
+  story: ContributionStory | null;
+}

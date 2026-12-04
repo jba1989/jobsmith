@@ -55,5 +55,8 @@ export {
   Save,
   UserRound,
   UsersRound,
+  Trophy,
+  Plus,
+  BookOpen,
   X,
 } from "lucide-react"

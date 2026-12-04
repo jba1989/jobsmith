@@ -54,6 +54,12 @@ def _init(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS company_cache("
         "cache_key TEXT PRIMARY KEY, company TEXT, info_json TEXT, fetched_at REAL)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS contributions("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, "
+        "company TEXT NOT NULL, role TEXT, project TEXT, value INTEGER NOT NULL DEFAULT 3, "
+        "senior_story INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, impact TEXT, "
+        "categories_json TEXT, skills_json TEXT, issue_url TEXT, story_json TEXT)")
     conn.commit()
 
 

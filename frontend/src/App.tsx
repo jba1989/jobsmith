@@ -7,6 +7,7 @@ import { PipelineView } from "./views/PipelineView"
 import { InterviewView } from "./views/InterviewView"
 import { HistoryView } from "./views/HistoryView"
 import { SearchHistoryView } from "./views/SearchHistoryView"
+import { WorkContributionsView } from "./views/WorkContributionsView"
 import { PreferencesView } from "./views/PreferencesView"
 import { BackendSelector } from "./components/BackendSelector"
 import { GithubStar } from "./components/GithubStar"
@@ -21,9 +22,9 @@ import {
 import { Sidebar } from "./ui/Sidebar"
 import type { NavItem } from "./ui/Sidebar"
 import { Button } from "./ui/Button"
-import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck } from "./ui/icons"
+import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck, Trophy } from "./ui/icons"
 
-type Tab = "search" | "searches" | "resume" | "resumeChecks" | "pipeline" | "interview" | "history" | "settings"
+type Tab = "search" | "searches" | "resume" | "resumeChecks" | "pipeline" | "interview" | "history" | "contributions" | "settings"
 
 const NAV: NavItem<Tab>[] = [
   { id: "search", label: "自動找職缺", icon: Compass },
@@ -31,6 +32,7 @@ const NAV: NavItem<Tab>[] = [
   { id: "history", label: "我的投遞包", icon: Archive },
   { id: "pipeline", label: "投遞包工作台", icon: Workflow },
   { id: "interview", label: "面試模擬", icon: MessagesSquare },
+  { id: "contributions", label: "工作貢獻", icon: Trophy },
   { id: "resume", label: "履歷健檢", icon: FileChartColumn },
   { id: "resumeChecks", label: "健檢紀錄", icon: ClipboardList },
 ]
@@ -363,6 +365,9 @@ function DesktopApp() {
           </div>
           <div key={`history-${privacyVersion}`} className={tab === "history" ? "" : "hidden"}>
             <HistoryView active={tab === "history"} onReopen={pickJob} onInterview={startInterview} onWatch={watchRun} />
+          </div>
+          <div key={`contributions-${privacyVersion}`} className={tab === "contributions" ? "" : "hidden"}>
+            <WorkContributionsView active={tab === "contributions"} />
           </div>
           <div className={tab === "settings" ? "" : "hidden"}>
             <PreferencesView value={preferences} onSave={setPreferences} onClearData={clearPersonalState}
