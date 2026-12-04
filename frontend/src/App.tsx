@@ -19,24 +19,26 @@ import {
   loadCandidateProfiles, makeCandidateProfile, profileDisplayName,
   saveCandidateProfiles, upsertCandidateProfile,
 } from "./lib/profiles"
+import { DEFAULT_TAB, parseTabFromPath, pathForTab } from "./lib/router"
+import type { Tab } from "./lib/router"
 import { Sidebar } from "./ui/Sidebar"
 import type { NavItem } from "./ui/Sidebar"
 import { Button } from "./ui/Button"
 import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck, Trophy } from "./ui/icons"
 
-type Tab = "search" | "searches" | "resume" | "resumeChecks" | "pipeline" | "interview" | "history" | "contributions" | "settings"
-
 const NAV: NavItem<Tab>[] = [
-  { id: "search", label: "自動找職缺", icon: Compass },
-  { id: "searches", label: "搜尋紀錄", icon: Search },
-  { id: "history", label: "我的投遞包", icon: Archive },
-  { id: "pipeline", label: "投遞包工作台", icon: Workflow },
-  { id: "interview", label: "面試模擬", icon: MessagesSquare },
-  { id: "contributions", label: "工作貢獻", icon: Trophy },
-  { id: "resume", label: "履歷健檢", icon: FileChartColumn },
-  { id: "resumeChecks", label: "健檢紀錄", icon: ClipboardList },
+  { id: "search", label: "自動找職缺", icon: Compass, href: pathForTab("search") },
+  { id: "searches", label: "搜尋紀錄", icon: Search, href: pathForTab("searches") },
+  { id: "history", label: "我的投遞包", icon: Archive, href: pathForTab("history") },
+  { id: "pipeline", label: "投遞包工作台", icon: Workflow, href: pathForTab("pipeline") },
+  { id: "interview", label: "面試模擬", icon: MessagesSquare, href: pathForTab("interview") },
+  { id: "contributions", label: "工作貢獻", icon: Trophy, href: pathForTab("contributions") },
+  { id: "resume", label: "履歷健檢", icon: FileChartColumn, href: pathForTab("resume") },
+  { id: "resumeChecks", label: "健檢紀錄", icon: ClipboardList, href: pathForTab("resumeChecks") },
 ]
-const FOOTER: NavItem<Tab>[] = [{ id: "settings", label: "個人化", icon: Settings2 }]
+const FOOTER: NavItem<Tab>[] = [
+  { id: "settings", label: "個人化", icon: Settings2, href: pathForTab("settings") },
+]
 const BACKEND_CONFIRMED_KEY = "copilot.backend.confirmed"
 const ONBOARDING_DONE_KEY = "copilot.onboarding.done"
 const GUIDE_DISMISSED_KEY = "copilot.firstRunGuide.dismissed"
@@ -149,7 +151,33 @@ function PublicWebApp({ runtime }: { runtime: RuntimeConfig }) {
 }
 
 function DesktopApp() {
-  const [tab, setTab] = useState<Tab>("search")
+  const [tab, setTab] = useState<Tab>(() => parseTabFromPath(window.location.pathname) ?? DEFAULT_TAB)
+
+  // 同步初始網址（例如 / 或未知路徑導正為 /search）並監聽瀏覽器上一頁 / 下一頁
+  useEffect(() => {
+    const canonical = pathForTab(parseTabFromPath(window.location.pathname) ?? DEFAULT_TAB)
+    if (window.location.pathname !== canonical) {
+      window.history.replaceState({ tab: parseTabFromPath(canonical) ?? DEFAULT_TAB }, "", canonical)
+    }
+    const onPopState = () => {
+      setTab(parseTabFromPath(window.location.pathname) ?? DEFAULT_TAB)
+    }
+    window.addEventListener("popstate", onPopState)
+    return () => window.removeEventListener("popstate", onPopState)
+  }, [])
+
+  function navigateTab(nextTab: Tab, options?: { replace?: boolean }) {
+    const targetPath = pathForTab(nextTab)
+    if (!options?.replace && nextTab === tab && window.location.pathname === targetPath) {
+      return
+    }
+    if (options?.replace) {
+      window.history.replaceState({ tab: nextTab }, "", targetPath)
+    } else {
+      window.history.pushState({ tab: nextTab }, "", targetPath)
+    }
+    setTab(nextTab)
+  }
   const [backendConfirmed, setBackendConfirmed] = useState(
     () => localStorage.getItem(BACKEND_CONFIRMED_KEY) === "1")
   const [backendRefreshKey, setBackendRefreshKey] = useState(0)
@@ -254,7 +282,7 @@ function DesktopApp() {
     const nextProfile = picked ?? activeProfile?.profile ?? null
     if (picked) activateSessionProfile(picked, { resumeLabel: "搜尋紀錄履歷" })
     setSeed({ jd, profile: nextProfile, match, nonce: Date.now() })
-    setTab("pipeline")
+    navigateTab("pipeline")
   }
 
   // 從「我的投遞包」用該份 JD + 履歷直接開面試模擬。
@@ -262,13 +290,13 @@ function DesktopApp() {
     const nextProfile = picked ?? activeProfile?.profile ?? null
     if (picked) activateSessionProfile(picked, { resumeLabel: "投遞包履歷" })
     setInterviewSeed({ jd, profile: nextProfile, nonce: Date.now() })
-    setTab("interview")
+    navigateTab("interview")
   }
 
   // 點「我的投遞包」進行中的那筆 → 切到工作台、接回該背景產生看進度。
   function watchRun(threadId: string, packageId: number, title?: string) {
     setWatch({ threadId, packageId, title, nonce: Date.now() })
-    setTab("pipeline")
+    navigateTab("pipeline")
   }
 
   function finishOnboard() {
@@ -314,11 +342,11 @@ function DesktopApp() {
         <FirstRunGuide
           backendReady={backendConfirmed}
           onBackend={openBackendOnboarding}
-          onStart={() => setTab("search")}
+          onStart={() => navigateTab("search")}
           onDone={dismissGuide}
         />
       )}
-      <Sidebar items={NAV} active={tab} onSelect={setTab} footer={FOOTER} />
+      <Sidebar items={NAV} active={tab} onSelect={navigateTab} footer={FOOTER} />
       <div className="flex-1 min-w-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
           <UpdateBanner />
@@ -355,7 +383,7 @@ function DesktopApp() {
           </div>
           <div key={`pipeline-${privacyVersion}`} className={tab === "pipeline" ? "" : "hidden"}>
             <PipelineView seed={seed} activeProfile={activeProfile} profiles={profiles}
-              preferences={preferences} watch={watch} onBack={() => setTab("search")}
+              preferences={preferences} watch={watch} onBack={() => navigateTab("search")}
               onSelectProfile={selectProfile} onSaveActiveProfile={saveActiveProfile}
               onUpdateActiveProfile={updateActiveProfile}
               onDeleteProfile={deleteProfile} onClearActiveProfile={() => setActiveProfile(null)} />

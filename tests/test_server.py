@@ -1386,6 +1386,24 @@ def test_index_serves_html():
     assert "求職" in r.text  # 確認是我們的頁面而非佔位
 
 
+def test_spa_routes_serve_html():
+    client = TestClient(server_mod.app)
+    for path in (
+        "/search",
+        "/searches",
+        "/history",
+        "/pipeline",
+        "/interview",
+        "/contributions",
+        "/resume",
+        "/resume-checks",
+        "/settings",
+    ):
+        r = client.get(path)
+        assert r.status_code == 200, f"{path} failed with {r.status_code}"
+        assert "<html" in r.text.lower()
+
+
 def test_resume_evaluate_with_text(monkeypatch):
     from app.models import Profile, ResumeAssessment
     server_mod._memory.clear_memory()

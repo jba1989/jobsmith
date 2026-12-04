@@ -2427,6 +2427,21 @@ def index():
         "再重新整理。</p>", status_code=503)
 
 
+_SPA_ROUTES = (
+    "/search",
+    "/searches",
+    "/history",
+    "/pipeline",
+    "/interview",
+    "/contributions",
+    "/resume",
+    "/resume-checks",
+    "/settings",
+)
+for _spa_path in _SPA_ROUTES:
+    app.get(_spa_path, response_class=HTMLResponse, include_in_schema=False)(index)
+
+
 @app.get("/robots.txt", include_in_schema=False)
 def robots():
     """Keep the temporary public preview out of search indexes."""
