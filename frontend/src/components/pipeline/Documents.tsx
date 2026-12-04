@@ -117,10 +117,17 @@ function ContributionBullet(
   return (
     <>
       <span className="hidden print:inline">{text}</span>
-      <button
-        type="button"
+      <span
+        role="button"
+        tabIndex={0}
         onClick={() => onOpen(match)}
-        className="no-print text-left group rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-brand-50/70 transition inline"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onOpen(match)
+          }
+        }}
+        className="no-print cursor-pointer text-left group rounded-md px-1 py-0.5 -mx-1 hover:bg-brand-50/70 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300"
         title="點擊查看對應的 Senior 面試素材"
       >
         <span className="group-hover:text-brand-800">{text}</span>
@@ -130,7 +137,7 @@ function ContributionBullet(
             Senior 故事
           </span>
         )}
-      </button>
+      </span>
     </>
   )
 }
