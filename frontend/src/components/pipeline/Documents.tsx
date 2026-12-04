@@ -348,7 +348,6 @@ export function ResumeDoc(
         onSelect={setDrawerItem}
         onClose={() => setDrawerItem(null)}
       />
->>>>>>> feat/work-contributions
     </Section>
   )
 }
