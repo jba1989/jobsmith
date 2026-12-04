@@ -44,6 +44,12 @@ def _init(conn: sqlite3.Connection) -> None:
         "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, label TEXT, resume_label TEXT, "
         "candidate_name TEXT, overall_score INTEGER, assessment_mode TEXT, fallback_reason TEXT, "
         "profile_json TEXT, assessment_json TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS contributions("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, "
+        "company TEXT NOT NULL, role TEXT, project TEXT, value INTEGER NOT NULL DEFAULT 3, "
+        "senior_story INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, impact TEXT, "
+        "categories_json TEXT, skills_json TEXT, issue_url TEXT, story_json TEXT)")
     conn.commit()
 
 

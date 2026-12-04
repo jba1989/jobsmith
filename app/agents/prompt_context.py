@@ -110,3 +110,63 @@ def profile_prompt_json(
     elif not profile.skills and not profile.experiences and profile.raw_text:
         data["resume_excerpt"] = profile.raw_text.strip()[:_MAX_FALLBACK_CHARS]
     return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+def select_relevant_contributions(
+    job: ParsedJob,
+    items: list[dict],
+    limit: int = 8,
+) -> list[dict]:
+    """依職缺關鍵字與價值評分 (5→1) 挑出最相符的高價值工作貢獻。"""
+    if not items or limit <= 0:
+        return []
+    terms = _job_terms(job)
+    scored: list[tuple[int, int, int, int, dict]] = []
+    for idx, item in enumerate(items):
+        skills_text = " ".join(str(s) for s in (item.get("skills") or [])).casefold()
+        body_text = " ".join([
+            str(item.get("title") or ""),
+            str(item.get("impact") or ""),
+            str(item.get("project") or ""),
+            " ".join(str(c) for c in (item.get("categories") or [])),
+        ]).casefold()
+        skill_hits = sum(5 for t in terms if t in skills_text)
+        body_hits = sum(3 for t in terms if t in body_text)
+        relevance = skill_hits + body_hits
+        value = int(item.get("value") or 0)
+        senior = 1 if item.get("senior_story") else 0
+        # 價值權重 (value * 6) 與職缺關聯度並行，避免低價值 (1★-2★) 僅因關鍵字命中而擠掉 4★-5★ 核心戰績
+        combined = (value * 6) + relevance + (2 if senior else 0)
+        scored.append((-combined, -value, -relevance, -senior, idx, item))
+    scored.sort(key=lambda row: row[:5])
+    return [row[5] for row in scored[:limit]]
+
+
+def contributions_prompt_json(
+    job: ParsedJob,
+    items: list[dict],
+    limit: int = 8,
+) -> str:
+    """將篩選後的高價值工作貢獻精簡序列化為履歷客製 prompt 上下文。"""
+    selected = select_relevant_contributions(job, items, limit=limit)
+    if not selected:
+        return ""
+    compact: list[dict] = []
+    for item in selected:
+        entry: dict = {
+            "company": item.get("company", ""),
+            "project": item.get("project", ""),
+            "value": item.get("value", 3),
+            "title": item.get("title", ""),
+        }
+        if item.get("impact"):
+            entry["impact"] = item["impact"]
+        if item.get("categories"):
+            entry["categories"] = item["categories"]
+        if item.get("skills"):
+            entry["skills"] = item["skills"]
+        story = item.get("story")
+        if isinstance(story, dict) and story.get("summary"):
+            entry["story_summary"] = str(story["summary"])[:400]
+        compact.append(entry)
+    return json.dumps(compact, ensure_ascii=False, indent=2)
