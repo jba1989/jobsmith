@@ -15,6 +15,7 @@ import { PublicWebDesktopCta } from "./components/PublicWebDesktopCta"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { Onboarding } from "./components/Onboarding"
 import { FirstRunGuide } from "./components/FirstRunGuide"
+import { PageGuideDrawer } from "./components/PageGuideDrawer"
 import {
   loadCandidateProfiles, makeCandidateProfile, profileDisplayName,
   saveCandidateProfiles, upsertCandidateProfile,
@@ -22,9 +23,9 @@ import {
 import { DEFAULT_TAB, parseTabFromPath, pathForTab } from "./lib/router"
 import type { Tab } from "./lib/router"
 import { Sidebar } from "./ui/Sidebar"
-import type { NavItem } from "./ui/Sidebar"
+import type { NavItem, SidebarActionItem } from "./ui/Sidebar"
 import { Button } from "./ui/Button"
-import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck, Trophy } from "./ui/icons"
+import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck, Trophy, HelpCircle } from "./ui/icons"
 
 const NAV: NavItem<Tab>[] = [
   { id: "search", label: "自動找職缺", icon: Compass, href: pathForTab("search") },
@@ -199,6 +200,27 @@ function DesktopApp() {
   const [showOnboard, setShowOnboard] = useState(
     () => localStorage.getItem(ONBOARDING_DONE_KEY) !== "1" && !backendConfirmed,
   )
+  const [pageGuideOpen, setPageGuideOpen] = useState(false)
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      e.preventDefault()
+      setPageGuideOpen((open) => !open)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   // 開 app 載入記憶：偏好自動套用；後端舊版保存的履歷只放進可選 Profile 清單，不設為目前使用。
   useEffect(() => {
@@ -334,6 +356,15 @@ function DesktopApp() {
   }
 
   const showFirstRunGuide = !showOnboard && !guideDismissed
+  const footerActions: SidebarActionItem[] = [
+    {
+      id: "page-guide",
+      label: "本頁功能與程式邏輯 (?)",
+      icon: HelpCircle,
+      active: pageGuideOpen,
+      onClick: () => setPageGuideOpen((open) => !open),
+    },
+  ]
 
   return (
     <div className="min-h-screen flex">
@@ -346,7 +377,13 @@ function DesktopApp() {
           onDone={dismissGuide}
         />
       )}
-      <Sidebar items={NAV} active={tab} onSelect={navigateTab} footer={FOOTER} />
+      <PageGuideDrawer
+        open={pageGuideOpen}
+        tab={tab}
+        onClose={() => setPageGuideOpen(false)}
+        onNavigate={(nextTab) => navigateTab(nextTab)}
+      />
+      <Sidebar items={NAV} active={tab} onSelect={navigateTab} footer={FOOTER} footerActions={footerActions} />
       <div className="flex-1 min-w-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
           <UpdateBanner />

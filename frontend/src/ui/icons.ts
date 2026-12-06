@@ -59,4 +59,8 @@ export {
   Plus,
   BookOpen,
   X,
+  HelpCircle,
+  GitBranch,
+  Bot,
+  Database,
 } from "lucide-react"
