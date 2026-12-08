@@ -33,7 +33,6 @@ const PATH_TO_TAB: Record<string, Tab> = Object.fromEntries(
 export function parseTabFromPath(pathname: string): Tab | null {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
   if (normalized === "/") return DEFAULT_TAB
-  if (normalized === "/notion-jobs") return "inbox"
   return PATH_TO_TAB[normalized] ?? null
 }
 

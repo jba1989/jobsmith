@@ -75,8 +75,8 @@ from app.sources.salary import filter_jobs_by_salary, monthly_salary_bounds
 from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
+from app.store import inbox_jobs as _inbox_jobs
 from app.store import memory as _memory
-from app.store import notion_jobs as _notion_jobs
 from app.store import resume_checks as _resume_checks
 from app.store import searches as _searches
 
@@ -2259,7 +2259,7 @@ def privacy_data_delete():
         _resume_checks.delete_all_checks()
         _history.delete_all_packages()
         _contributions.delete_all_contributions()
-        _notion_jobs.delete_all_notion_jobs()
+        _inbox_jobs.delete_all_inbox_jobs()
     return {"ok": True}
 
 
@@ -2372,11 +2372,10 @@ def contributions_import(body: ContributionsImportBody):
     return {"ok": True, **result}
 
 
-class NotionJobBody(BaseModel):
+class InboxJobBody(BaseModel):
     source: str = ""
     source_url: str = ""
     source_note: str = ""
-    notion_url: str = ""
     title: str
     company: str = ""
     opened_at: str = ""
@@ -2398,32 +2397,29 @@ class NotionJobBody(BaseModel):
     company_summary: str = ""
 
 
-class NotionJobsImportBody(BaseModel):
-    items: list[NotionJobBody]
+class InboxJobsImportBody(BaseModel):
+    items: list[InboxJobBody]
     default_source: str = "notion"
 
 
 @app.get("/api/inbox")
-@app.get("/api/notion-jobs", include_in_schema=False)
-def notion_jobs_list(source: str | None = None):
-    return {"jobs": _notion_jobs.list_notion_jobs(source=source)}
+def inbox_jobs_list(source: str | None = None):
+    return {"jobs": _inbox_jobs.list_inbox_jobs(source=source)}
 
 
 @app.post("/api/inbox")
-@app.post("/api/notion-jobs", include_in_schema=False)
-def notion_jobs_create(body: NotionJobBody):
+def inbox_jobs_create(body: InboxJobBody):
     try:
-        item = _notion_jobs.create_notion_job(body.model_dump(), default_source="manual")
+        item = _inbox_jobs.create_inbox_job(body.model_dump(), default_source="manual")
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"job": item}
 
 
 @app.put("/api/inbox/{jid}")
-@app.put("/api/notion-jobs/{jid}", include_in_schema=False)
-def notion_jobs_update(jid: int, body: NotionJobBody):
+def inbox_jobs_update(jid: int, body: InboxJobBody):
     try:
-        item = _notion_jobs.update_notion_job(jid, body.model_dump())
+        item = _inbox_jobs.update_inbox_job(jid, body.model_dump())
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     if item is None:
@@ -2432,18 +2428,16 @@ def notion_jobs_update(jid: int, body: NotionJobBody):
 
 
 @app.delete("/api/inbox/{jid}")
-@app.delete("/api/notion-jobs/{jid}", include_in_schema=False)
-def notion_jobs_delete(jid: int):
-    if not _notion_jobs.delete_notion_job(jid):
+def inbox_jobs_delete(jid: int):
+    if not _inbox_jobs.delete_inbox_job(jid):
         return JSONResponse({"error": "找不到該筆匯入職缺"}, status_code=404)
     return {"ok": True}
 
 
 @app.post("/api/inbox/import")
-@app.post("/api/notion-jobs/import", include_in_schema=False)
-def notion_jobs_import(body: NotionJobsImportBody):
+def inbox_jobs_import(body: InboxJobsImportBody):
     try:
-        result = _notion_jobs.import_notion_jobs(
+        result = _inbox_jobs.import_inbox_jobs(
             [item.model_dump() for item in body.items],
             default_source=body.default_source or "notion",
         )
@@ -2517,7 +2511,6 @@ _SPA_ROUTES = (
     "/search",
     "/searches",
     "/inbox",
-    "/notion-jobs",
     "/history",
     "/pipeline",
     "/interview",

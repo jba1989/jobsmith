@@ -1,4 +1,4 @@
-"""外部收集／匯入職缺追蹤庫：獨立保存從 Notion、Mail、Threads、LINE 群組等來源匯入的職缺，並關聯 30 天公司情報快取。"""
+"""匯入職缺收件匣（Inbox Jobs）：獨立保存從 Notion、Mail、Threads、LINE 群組等來源匯入的職缺，並關聯 30 天公司情報快取。"""
 from __future__ import annotations
 
 import json
@@ -43,19 +43,19 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def normalize_source(raw: Any, *, source_url: str = "", notion_url: str = "", fallback: str = "notion") -> str:
+def normalize_source(raw: Any, *, source_url: str = "", fallback: str = "notion") -> str:
     """正規化來源代碼；保留未知自訂來源字串以利未來擴充。"""
     cleaned = str(raw or "").strip().lower().replace(" ", "_")
     if cleaned:
         return _SOURCE_ALIASES.get(cleaned, cleaned)
-    url_hint = (source_url or notion_url or "").lower()
+    url_hint = (source_url or "").lower()
     if "threads.net" in url_hint or "threads.com" in url_hint:
         return "threads"
     if "line.me" in url_hint:
         return "line"
     if "mail.google.com" in url_hint or url_hint.startswith("mailto:") or url_hint.startswith("gmail://"):
         return "mail"
-    if "notion.so" in url_hint or "notion.com" in url_hint or notion_url:
+    if "notion.so" in url_hint or "notion.com" in url_hint:
         return "notion"
     fb = str(fallback or "notion").strip().lower()
     return _SOURCE_ALIASES.get(fb, fb or "notion")
@@ -105,14 +105,10 @@ def _row_to_dict(row: Any, company_briefs: dict[str, dict] | None = None) -> dic
             d[target_col] = parsed if isinstance(parsed, list) else []
         except (TypeError, ValueError):
             d[target_col] = []
-    notion_url = str(d.get("notion_url") or "").strip()
-    source_url = str(d.get("source_url") or "").strip() or notion_url
-    source = normalize_source(d.get("source"), source_url=source_url, notion_url=notion_url)
-    d["source"] = source
+    source_url = str(d.get("source_url") or "").strip()
+    d["source"] = normalize_source(d.get("source"), source_url=source_url)
     d["source_url"] = source_url
     d["source_note"] = str(d.get("source_note") or "").strip()
-    if source == "notion" and not notion_url and source_url:
-        d["notion_url"] = source_url
     if company_briefs is not None:
         key = job_cache.normalize_company_key(d.get("company") or "", "research")
         d["company_brief"] = company_briefs.get(key)
@@ -130,16 +126,12 @@ def _normalize_fields(payload: dict[str, Any], *, default_source: str = "notion"
         company = title.split("｜", 1)[0].strip()
     company = company or "未分類公司"
 
-    raw_notion_url = str(payload.get("notion_url") or "").strip()
-    raw_source_url = str(payload.get("source_url") or payload.get("url") or "").strip()
+    source_url = str(payload.get("source_url") or payload.get("url") or "").strip()
     source = normalize_source(
         payload.get("source"),
-        source_url=raw_source_url,
-        notion_url=raw_notion_url,
+        source_url=source_url,
         fallback=default_source,
     )
-    source_url = raw_source_url or raw_notion_url
-    notion_url = raw_notion_url or (source_url if source == "notion" else "")
     source_note = str(payload.get("source_note") or "").strip()
 
     opened_at = _normalize_date(
@@ -167,7 +159,6 @@ def _normalize_fields(payload: dict[str, Any], *, default_source: str = "notion"
         source,
         source_url,
         source_note,
-        notion_url,
         title,
         company,
         opened_at,
@@ -190,11 +181,11 @@ def _normalize_fields(payload: dict[str, Any], *, default_source: str = "notion"
     )
 
 
-def list_notion_jobs(*, source: str | None = None) -> list[dict[str, Any]]:
+def list_inbox_jobs(*, source: str | None = None) -> list[dict[str, Any]]:
     conn = db.get_conn()
     with db.LOCK:
         rows = conn.execute(
-            "SELECT * FROM notion_jobs ORDER BY COALESCE(NULLIF(opened_at, ''), '0000-00-00') DESC, id DESC"
+            "SELECT * FROM inbox_jobs ORDER BY COALESCE(NULLIF(opened_at, ''), '0000-00-00') DESC, id DESC"
         ).fetchall()
     companies = [str(r["company"] or "") for r in rows]
     briefs = job_cache.get_cached_companies_map(
@@ -209,10 +200,10 @@ def list_notion_jobs(*, source: str | None = None) -> list[dict[str, Any]]:
     return items
 
 
-def get_notion_job(jid: int) -> dict[str, Any] | None:
+def get_inbox_job(jid: int) -> dict[str, Any] | None:
     conn = db.get_conn()
     with db.LOCK:
-        row = conn.execute("SELECT * FROM notion_jobs WHERE id=?", (jid,)).fetchone()
+        row = conn.execute("SELECT * FROM inbox_jobs WHERE id=?", (jid,)).fetchone()
     if not row:
         return None
     briefs = job_cache.get_cached_companies_map(
@@ -223,35 +214,35 @@ def get_notion_job(jid: int) -> dict[str, Any] | None:
     return _row_to_dict(row, briefs)
 
 
-def create_notion_job(payload: dict[str, Any], *, default_source: str = "manual") -> dict[str, Any]:
+def create_inbox_job(payload: dict[str, Any], *, default_source: str = "manual") -> dict[str, Any]:
     fields = _normalize_fields(payload, default_source=default_source)
     now = _now_iso()
     conn = db.get_conn()
     with db.LOCK:
         cur = conn.execute(
-            "INSERT INTO notion_jobs("
-            "created_at, updated_at, source, source_url, source_note, notion_url, "
+            "INSERT INTO inbox_jobs("
+            "created_at, updated_at, source, source_url, source_note, "
             "title, company, opened_at, location, "
             "remote_policy, salary, priority, application_status, jd_url, "
             "skill_match, experience_match, target_career_path_json, career_capital_json, "
             "transferable_experience, experience_gap, knowledge_gap, career_increment, "
             "jd_text, company_summary"
-            ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (now, now, *fields),
         )
         conn.commit()
         jid = int(cur.lastrowid)
-    return get_notion_job(jid)  # type: ignore[return-value]
+    return get_inbox_job(jid)  # type: ignore[return-value]
 
 
-def update_notion_job(jid: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+def update_inbox_job(jid: int, payload: dict[str, Any]) -> dict[str, Any] | None:
     fields = _normalize_fields(payload)
     now = _now_iso()
     conn = db.get_conn()
     with db.LOCK:
         cur = conn.execute(
-            "UPDATE notion_jobs SET "
-            "updated_at=?, source=?, source_url=?, source_note=?, notion_url=?, "
+            "UPDATE inbox_jobs SET "
+            "updated_at=?, source=?, source_url=?, source_note=?, "
             "title=?, company=?, opened_at=?, location=?, "
             "remote_policy=?, salary=?, priority=?, application_status=?, jd_url=?, "
             "skill_match=?, experience_match=?, target_career_path_json=?, career_capital_json=?, "
@@ -263,26 +254,26 @@ def update_notion_job(jid: int, payload: dict[str, Any]) -> dict[str, Any] | Non
         conn.commit()
         if cur.rowcount == 0:
             return None
-    return get_notion_job(jid)
+    return get_inbox_job(jid)
 
 
-def delete_notion_job(jid: int) -> bool:
+def delete_inbox_job(jid: int) -> bool:
     conn = db.get_conn()
     with db.LOCK:
-        cur = conn.execute("DELETE FROM notion_jobs WHERE id=?", (jid,))
+        cur = conn.execute("DELETE FROM inbox_jobs WHERE id=?", (jid,))
         conn.commit()
         return cur.rowcount > 0
 
 
-def delete_all_notion_jobs() -> None:
+def delete_all_inbox_jobs() -> None:
     conn = db.get_conn()
     with db.LOCK:
-        conn.execute("DELETE FROM notion_jobs")
+        conn.execute("DELETE FROM inbox_jobs")
         conn.commit()
 
 
-def import_notion_jobs(items: list[dict[str, Any]], *, default_source: str = "notion") -> dict[str, Any]:
-    """批次匯入多來源職缺；依 source_url / notion_url（或無 url 時 company+title）自動 upsert 去重。"""
+def import_inbox_jobs(items: list[dict[str, Any]], *, default_source: str = "notion") -> dict[str, Any]:
+    """批次匯入多來源職缺；依 source_url（或無 url 時 company+title）自動 upsert 去重。"""
     conn = db.get_conn()
     created = 0
     updated = 0
@@ -291,24 +282,23 @@ def import_notion_jobs(items: list[dict[str, Any]], *, default_source: str = "no
     with db.LOCK:
         for item in items:
             fields = _normalize_fields(item, default_source=default_source)
-            source, source_url, _source_note, notion_url, title, company = fields[:6]
+            source, source_url, _source_note, title, company = fields[:5]
             sources_seen.add(source)
             existing = None
-            lookup_url = source_url or notion_url
-            if lookup_url:
+            if source_url:
                 existing = conn.execute(
-                    "SELECT id FROM notion_jobs WHERE source_url=? OR notion_url=?",
-                    (lookup_url, lookup_url),
+                    "SELECT id FROM inbox_jobs WHERE source_url=?",
+                    (source_url,),
                 ).fetchone()
             if existing is None:
                 existing = conn.execute(
-                    "SELECT id FROM notion_jobs WHERE lower(company)=lower(?) AND lower(title)=lower(?)",
+                    "SELECT id FROM inbox_jobs WHERE lower(company)=lower(?) AND lower(title)=lower(?)",
                     (company, title),
                 ).fetchone()
             if existing is not None:
                 conn.execute(
-                    "UPDATE notion_jobs SET "
-                    "updated_at=?, source=?, source_url=?, source_note=?, notion_url=?, "
+                    "UPDATE inbox_jobs SET "
+                    "updated_at=?, source=?, source_url=?, source_note=?, "
                     "title=?, company=?, opened_at=?, location=?, "
                     "remote_policy=?, salary=?, priority=?, application_status=?, jd_url=?, "
                     "skill_match=?, experience_match=?, target_career_path_json=?, career_capital_json=?, "
@@ -320,14 +310,14 @@ def import_notion_jobs(items: list[dict[str, Any]], *, default_source: str = "no
                 updated += 1
             else:
                 conn.execute(
-                    "INSERT INTO notion_jobs("
-                    "created_at, updated_at, source, source_url, source_note, notion_url, "
+                    "INSERT INTO inbox_jobs("
+                    "created_at, updated_at, source, source_url, source_note, "
                     "title, company, opened_at, location, "
                     "remote_policy, salary, priority, application_status, jd_url, "
                     "skill_match, experience_match, target_career_path_json, career_capital_json, "
                     "transferable_experience, experience_gap, knowledge_gap, career_increment, "
                     "jd_text, company_summary"
-                    ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (now, now, *fields),
                 )
                 created += 1

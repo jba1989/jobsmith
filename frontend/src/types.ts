@@ -254,14 +254,13 @@ export interface Contribution {
   story: ContributionStory | null;
 }
 
-export interface NotionJob {
+export interface InboxJob {
   id: number;
   created_at: string;
   updated_at: string;
   source?: string;
   source_url?: string;
   source_note?: string;
-  notion_url: string;
   title: string;
   company: string;
   opened_at: string;

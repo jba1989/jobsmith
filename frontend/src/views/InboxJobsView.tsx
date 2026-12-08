@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type {
   CompanyBrief,
+  InboxJob,
   JobDetailData,
   JobMatch,
   JobPosting,
-  NotionJob,
   UserProfile,
 } from "../types"
 import { SRC_LABEL } from "../lib/sources"
@@ -104,7 +104,7 @@ function recencyMeta(dateStr: string) {
   }
 }
 
-function computeFitScore(job: NotionJob): number {
+function computeFitScore(job: InboxJob): number {
   const s = job.skill_match ?? 0
   const e = job.experience_match ?? 0
   if (!s && !e) return 75
@@ -128,9 +128,9 @@ function normalizeWorkMode(policy: string): JobPosting["work_mode"] {
   return "unknown"
 }
 
-function toJobMatch(job: NotionJob): JobMatch {
+function toJobMatch(job: InboxJob): JobMatch {
   const score = computeFitScore(job)
-  const srcUrl = job.jd_url || job.source_url || job.notion_url || ""
+  const srcUrl = job.jd_url || job.source_url || ""
   return {
     job: {
       source: job.source || "notion",
@@ -152,7 +152,7 @@ function toJobMatch(job: NotionJob): JobMatch {
   }
 }
 
-function buildSeedJdText(job: NotionJob, detail?: JobDetailData | null): string {
+function buildSeedJdText(job: InboxJob, detail?: JobDetailData | null): string {
   if (detail?.text) return detail.text
   if (job.jd_text) return job.jd_text
   const srcMeta = getSourceMeta(job.source)
@@ -195,14 +195,14 @@ function CompanyBriefPanel({ brief }: { brief: CompanyBrief }) {
   )
 }
 
-function NotionJobCard({
+function InboxJobCard({
   job,
   briefFromParent,
   onBriefLoaded,
   onPick,
   onDelete,
 }: {
-  job: NotionJob
+  job: InboxJob
   briefFromParent: CompanyBrief | null
   onBriefLoaded: (company: string, brief: CompanyBrief) => void
   onPick: (jd: string, profile?: UserProfile | null, match?: JobMatch | null) => void
@@ -225,7 +225,7 @@ function NotionJobCard({
   const band = fitBand(score)
   const rec = recencyMeta(job.opened_at)
   const srcMeta = getSourceMeta(job.source)
-  const originLink = job.source_url || job.notion_url || ""
+  const originLink = job.source_url || ""
   const originIsHttp = originLink.startsWith("http://") || originLink.startsWith("https://")
 
   async function toggleExpand() {
@@ -521,14 +521,14 @@ function NotionJobCard({
   )
 }
 
-export function NotionJobsView({
+export function InboxJobsView({
   active,
   onPick,
 }: {
   active: boolean
   onPick: (jd: string, profile?: UserProfile | null, match?: JobMatch | null) => void
 }) {
-  const [jobs, setJobs] = useState<NotionJob[]>([])
+  const [jobs, setJobs] = useState<InboxJob[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [query, setQuery] = useState("")
@@ -558,7 +558,7 @@ export function NotionJobsView({
     application_status: "Researching",
   })
 
-  const applyLoadedJobs = useCallback((list: NotionJob[]) => {
+  const applyLoadedJobs = useCallback((list: InboxJob[]) => {
     setJobs(list)
     const seeded: Record<string, CompanyBrief> = {}
     for (const j of list) {
@@ -578,7 +578,7 @@ export function NotionJobsView({
     try {
       const r = await fetch("/api/inbox")
       const data = await r.json()
-      applyLoadedJobs((data.jobs || []) as NotionJob[])
+      applyLoadedJobs((data.jobs || []) as InboxJob[])
     } catch {
       setError("無法讀取匯入職缺列表")
     } finally {
@@ -592,7 +592,7 @@ export function NotionJobsView({
     fetch("/api/inbox")
       .then((r) => r.json())
       .then((data) => {
-        if (!cancelled) applyLoadedJobs((data.jobs || []) as NotionJob[])
+        if (!cancelled) applyLoadedJobs((data.jobs || []) as InboxJob[])
       })
       .catch(() => {
         if (!cancelled) setError("無法讀取匯入職缺列表")
@@ -928,14 +928,14 @@ export function NotionJobsView({
           title={jobs.length === 0 ? "尚未匯入外部收集職缺" : "沒有符合篩選條件的職缺"}
           desc={
             jobs.length === 0
-              ? "可請 AI Agent 呼叫 MCP（get_job_import_spec / import_collected_jobs）從 Notion、Gmail、Threads 或 LINE 群組匯入，或點右上「匯入 JSON」/「新增職缺」。"
+              ? "可請 AI Agent 呼叫 MCP（get_job_import_spec / import_inbox_jobs）從 Notion、Gmail、Threads 或 LINE 群組匯入，或點右上「匯入 JSON」/「新增職缺」。"
               : "試著放寬來源、開啟時間範圍、工作型態或搜尋關鍵字。"
           }
         />
       ) : (
         <div className="space-y-3">
           {visibleJobs.map((job) => (
-            <NotionJobCard
+            <InboxJobCard
               key={job.id}
               job={job}
               briefFromParent={companyBriefs[(job.company || "").trim().toLowerCase()] || null}
@@ -957,7 +957,7 @@ export function NotionJobsView({
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              支援多來源欄位：`source`（`notion` / `linkedin_mail` / `mail` / `threads` / `line` / 自訂代碼）、`source_url`、`source_note`、`opened_at`（`YYYY-MM-DD`）、`jd_url`、`jd_text`。外部 AI Agent 亦可直接呼叫 MCP `get_job_import_spec` 與 `import_collected_jobs`。
+              支援多來源欄位：`source`（`notion` / `linkedin_mail` / `mail` / `threads` / `line` / 自訂代碼）、`source_url`、`source_note`、`opened_at`（`YYYY-MM-DD`）、`jd_url`、`jd_text`。外部 AI Agent 亦可直接呼叫 MCP `get_job_import_spec` 與 `import_inbox_jobs`。
             </p>
             <textarea
               rows={7}

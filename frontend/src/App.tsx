@@ -7,7 +7,7 @@ import { PipelineView } from "./views/PipelineView"
 import { InterviewView } from "./views/InterviewView"
 import { HistoryView } from "./views/HistoryView"
 import { SearchHistoryView } from "./views/SearchHistoryView"
-import { NotionJobsView } from "./views/NotionJobsView"
+import { InboxJobsView } from "./views/InboxJobsView"
 import { WorkContributionsView } from "./views/WorkContributionsView"
 import { PreferencesView } from "./views/PreferencesView"
 import { BackendSelector } from "./components/BackendSelector"
@@ -415,7 +415,7 @@ function DesktopApp() {
             <SearchHistoryView active={tab === "searches"} onPick={pickJob} />
           </div>
           <div key={`inbox-${privacyVersion}`} className={tab === "inbox" ? "" : "hidden"}>
-            <NotionJobsView active={tab === "inbox"} onPick={pickJob} />
+            <InboxJobsView active={tab === "inbox"} onPick={pickJob} />
           </div>
           <div key={`resume-${privacyVersion}`} className={tab === "resume" ? "" : "hidden"}>
             <ResumeHealthView onProfile={activateSessionProfile} />

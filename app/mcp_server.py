@@ -10,8 +10,8 @@ from app.models import Profile
 from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
+from app.store import inbox_jobs as _inbox_jobs
 from app.store import memory as _memory
-from app.store import notion_jobs as _notion_jobs
 from app.store import searches as _searches
 
 mcp = MCPServer(
@@ -19,8 +19,8 @@ mcp = MCPServer(
     instructions=(
         "讀寫本機 Jobsmith 網站（SQLite）中的個人履歷（Profile）、求職偏好（Preferences）、"
         "職缺搜尋紀錄（Searches）、投遞包歷史（Packages）、工作貢獻庫（Contributions）"
-        "與外部收集／匯入職缺（Collected / Notion Jobs，支援記錄來源如 notion、linkedin_mail、mail、threads、line、manual；"
-        "匯入前可先呼叫 get_job_import_spec 查看完整欄位格式與各來源範例，或直接呼叫 import_collected_jobs）。"
+        "與匯入職缺收件匣（Inbox Jobs，支援記錄來源如 notion、linkedin_mail、mail、threads、line、manual；"
+        "匯入前可先呼叫 get_job_import_spec 查看完整欄位格式與各來源範例，或直接呼叫 import_inbox_jobs）。"
     ),
 )
 
@@ -448,10 +448,6 @@ class ImportedJobInput(BaseModel):
     knowledge_gap: str = Field("", description="資訊缺口或待查證問題（例如 '貼文未附完整 JD'、'需確認薪資範圍'）。")
     career_increment: str = Field("", description="職涯增量與整體評估備註。")
     company_summary: str = Field("", description="來源附帶的公司業務或團隊簡介（選填）。")
-    notion_url: str = Field(
-        "",
-        description="向下相容欄位：若來源為 Notion，可填 Notion 頁面網址（等同於 source='notion' 時的 source_url）。",
-    )
 
 
 def _dump_job_items(items: list[ImportedJobInput | dict[str, Any]]) -> list[dict[str, Any]]:
@@ -468,18 +464,18 @@ def _dump_job_items(items: list[ImportedJobInput | dict[str, Any]]) -> list[dict
 
 @mcp.tool()
 def get_job_import_spec() -> dict[str, Any]:
-    """取得外部職缺匯入 Jobsmith 的完整格式規範、支援來源代碼（Notion / Mail / Threads / LINE 等）與各來源 JSON 範例。
+    """取得外部職缺匯入 Jobsmith 收件匣（Inbox）的完整格式規範、支援來源代碼（Notion / Mail / Threads / LINE 等）與各來源 JSON 範例。
 
     建議 AI Agent 在從 Notion、Gmail（LinkedIn 推薦信／獵頭信）、Threads 貼文或 LINE 群組訊息整理職缺並匯入前，
     可參考此規範對齊欄位名稱、日期格式（YYYY-MM-DD）與去重規則。
     """
     return {
-        "target_tool": "import_collected_jobs",
-        "supported_sources": _notion_jobs.KNOWN_SOURCES,
+        "target_tool": "import_inbox_jobs",
+        "supported_sources": _inbox_jobs.KNOWN_SOURCES,
         "custom_source_allowed": True,
         "date_format": "YYYY-MM-DD（填入 opened_at，用於前端判斷是否為近 7/14/30 天內開啟的近期職缺）",
         "dedup_upsert_rules": [
-            "1. 若提供 source_url（或 notion_url），優先以該網址比對既有紀錄並更新（upsert）。",
+            "1. 若提供 source_url，優先以該網址比對既有紀錄並更新（upsert）。",
             "2. 若無 source_url，則以大小寫無關的 (company, title) 配對更新，避免重複建立卡片。",
             "3. 同公司多筆不同職缺會自動共用 SQLite 內保存 30 天的 AI 公司情報快取。",
         ],
@@ -531,7 +527,7 @@ def get_job_import_spec() -> dict[str, Any]:
             },
             "line": {
                 "title": "Staff Backend Engineer",
-                "company": " FinTech 團隊",
+                "company": "FinTech 團隊",
                 "source": "line",
                 "source_note": "LINE 社群：TW Backend / System Design 交流群（王大明分享）",
                 "opened_at": "2026-12-08",
@@ -545,13 +541,13 @@ def get_job_import_spec() -> dict[str, Any]:
 
 
 @mcp.tool()
-def import_collected_jobs(
+def import_inbox_jobs(
     items: list[ImportedJobInput],
     default_source: str = "notion",
 ) -> dict[str, Any]:
-    """批次匯入從外部各管道（Notion、Gmail/LinkedIn 推薦信、一般 Email、Threads、LINE 群組等）收集的職缺到 Jobsmith。
+    """批次匯入從外部各管道（Notion、Gmail/LinkedIn 推薦信、一般 Email、Threads、LINE 群組等）收集的職缺到 Jobsmith 收件匣（/inbox）。
 
-    - 每筆職缺會獨立存於「匯入職缺」頁面，不會混入「自動找職缺」結果。
+    - 每筆職缺會獨立存於「匯入職缺」頁面（/inbox），不會混入「自動找職缺」結果。
     - 請為每筆資料填寫 `source`（如 'notion'、'linkedin_mail'、'mail'、'threads'、'line'）、`source_note`、`source_url`
       以及 `opened_at`（YYYY-MM-DD 職缺開啟／發現日期）；若單筆未填 `source`，則套用 `default_source`。
     - 若無公開 `jd_url`（例如 LINE 群組訊息或 Threads 貼文），請將徵才原文填入 `jd_text`。
@@ -563,24 +559,24 @@ def import_collected_jobs(
             "imported": 0,
             "updated": 0,
             "sources": [],
-            "total": len(_notion_jobs.list_notion_jobs()),
+            "total": len(_inbox_jobs.list_inbox_jobs()),
         }
-    result = _notion_jobs.import_notion_jobs(_dump_job_items(items), default_source=default_source or "notion")
+    result = _inbox_jobs.import_inbox_jobs(_dump_job_items(items), default_source=default_source or "notion")
     return {
         "ok": True,
         **result,
-        "total": len(_notion_jobs.list_notion_jobs()),
+        "total": len(_inbox_jobs.list_inbox_jobs()),
     }
 
 
 @mcp.tool()
-def list_notion_jobs(
+def list_inbox_jobs(
     company: str | None = None,
     application_status: str | None = None,
     source: str | None = None,
 ) -> dict[str, Any]:
-    """列出已匯入的外部收集職缺（依開啟日期 opened_at 新→舊排序），可依來源（source：notion/linkedin_mail/mail/threads/line 等）、公司或申請狀態篩選。"""
-    rows = _notion_jobs.list_notion_jobs(source=source)
+    """列出已匯入收件匣（/inbox）的職缺（依開啟日期 opened_at 新→舊排序），可依來源（source：notion/linkedin_mail/mail/threads/line 等）、公司或申請狀態篩選。"""
+    rows = _inbox_jobs.list_inbox_jobs(source=source)
     if company and company.strip():
         target = company.strip().casefold()
         rows = [r for r in rows if (r.get("company") or "").strip().casefold() == target]
@@ -591,23 +587,22 @@ def list_notion_jobs(
 
 
 @mcp.tool()
-def get_notion_job(job_id: int) -> dict[str, Any]:
+def get_inbox_job(job_id: int) -> dict[str, Any]:
     """依 job_id 讀取單筆匯入職缺詳情（含來源資訊與 30 天內已快取的公司情報）。"""
-    item = _notion_jobs.get_notion_job(job_id)
+    item = _inbox_jobs.get_inbox_job(job_id)
     if item is None:
         return {"ok": False, "error": f"找不到 job_id={job_id} 的匯入職缺。"}
     return {"ok": True, "job": item}
 
 
 @mcp.tool()
-def save_notion_job(
+def save_inbox_job(
     title: str,
     company: str = "",
     source: str = "notion",
     source_url: str = "",
     source_note: str = "",
     opened_at: str = "",
-    notion_url: str = "",
     location: str = "",
     remote_policy: str = "Unknown",
     salary: str = "",
@@ -626,7 +621,7 @@ def save_notion_job(
     company_summary: str = "",
     job_id: int | None = None,
 ) -> dict[str, Any]:
-    """新增或更新單筆外部收集／匯入職缺（支援記錄 source 如 notion/linkedin_mail/mail/threads/line，以及 opened_at YYYY-MM-DD 開啟日期）。"""
+    """新增或更新單筆匯入職缺（支援記錄 source 如 notion/linkedin_mail/mail/threads/line，以及 opened_at YYYY-MM-DD 開啟日期）。"""
     payload: dict[str, Any] = {
         "title": title,
         "company": company,
@@ -634,7 +629,6 @@ def save_notion_job(
         "source_url": source_url,
         "source_note": source_note,
         "opened_at": opened_at,
-        "notion_url": notion_url,
         "location": location,
         "remote_policy": remote_policy,
         "salary": salary,
@@ -653,27 +647,18 @@ def save_notion_job(
         "company_summary": company_summary,
     }
     if job_id is not None:
-        updated = _notion_jobs.update_notion_job(job_id, payload)
+        updated = _inbox_jobs.update_inbox_job(job_id, payload)
         if updated is None:
             return {"ok": False, "error": f"找不到 job_id={job_id} 的匯入職缺。"}
         return {"ok": True, "job": updated}
-    created = _notion_jobs.create_notion_job(payload, default_source=source or "notion")
+    created = _inbox_jobs.create_inbox_job(payload, default_source=source or "notion")
     return {"ok": True, "job": created}
 
 
 @mcp.tool()
-def import_notion_jobs(items: list[ImportedJobInput]) -> dict[str, Any]:
-    """批次匯入職缺到 Jobsmith（預設 source='notion'；多來源匯入建議使用 import_collected_jobs 或在單筆指定 source）。
-
-    完整欄位格式與各來源（notion / linkedin_mail / mail / threads / line）範例可參考此工具的 ImportedJobInput JSON Schema 或呼叫 get_job_import_spec。
-    """
-    return import_collected_jobs(items=items, default_source="notion")
-
-
-@mcp.tool()
-def delete_notion_job(job_id: int) -> dict[str, Any]:
+def delete_inbox_job(job_id: int) -> dict[str, Any]:
     """依 job_id 刪除一筆匯入職缺。"""
-    deleted = _notion_jobs.delete_notion_job(job_id)
+    deleted = _inbox_jobs.delete_inbox_job(job_id)
     if not deleted:
         return {"ok": False, "error": f"找不到 job_id={job_id} 的匯入職缺。"}
     return {"ok": True, "id": job_id}
