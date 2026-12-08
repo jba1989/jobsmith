@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 from app import mcp_server
@@ -146,3 +147,81 @@ def test_notion_jobs_mcp_tools():
     deleted = mcp_server.delete_notion_job(jid)
     assert deleted["ok"] is True
     assert mcp_server.list_notion_jobs()["total"] == 0
+
+
+def test_multi_source_mcp_import_and_schema_spec():
+    notion_jobs.delete_all_notion_jobs()
+    client = TestClient(app)
+
+    spec = mcp_server.get_job_import_spec()
+    assert spec["target_tool"] == "import_collected_jobs"
+    assert {"notion", "linkedin_mail", "mail", "threads", "line"}.issubset(spec["supported_sources"].keys())
+    assert {"notion", "linkedin_mail", "threads", "line"}.issubset(spec["examples"].keys())
+    assert "source" in spec["item_json_schema"]["properties"]
+
+    # 驗證 MCP list_tools 對外暴露完整的 ImportedJobInput JSON Schema（讓 AI Agent 直接讀取欄位描述）
+    tools = {t.name: t for t in asyncio.run(mcp_server.mcp.list_tools())}
+    assert "import_collected_jobs" in tools
+    assert "get_job_import_spec" in tools
+    schema_defs = tools["import_collected_jobs"].input_schema.get("$defs", {})
+    assert "ImportedJobInput" in schema_defs
+    item_props = schema_defs["ImportedJobInput"]["properties"]
+    for field_name in ("title", "company", "source", "source_url", "source_note", "opened_at", "jd_text"):
+        assert field_name in item_props
+        assert item_props[field_name].get("description")
+
+    # 透過 MCP call_tool 協定匯入不同來源（Gmail LinkedIn 信件、Threads、LINE 群組、自訂 Discord）
+    asyncio.run(
+        mcp_server.mcp.call_tool(
+            "import_collected_jobs",
+            {
+                "items": [
+                    {
+                        "title": "Senior Backend Engineer",
+                        "company": "Stripe",
+                        "source": "gmail_linkedin",
+                        "source_url": "gmail://msg-101",
+                        "source_note": "Gmail LinkedIn Job Alert 2026-12-08",
+                        "opened_at": "2026-12-08",
+                    },
+                    {
+                        "title": "AI Platform Engineer",
+                        "company": "StartupX",
+                        "source": "threads",
+                        "source_url": "https://www.threads.net/@lead/post/123",
+                        "source_note": "Threads 內推貼文",
+                        "opened_at": "2026-12-07",
+                        "jd_text": "徵熟悉 Python / MCP 的工程師",
+                    },
+                    {
+                        "title": "Staff Backend",
+                        "company": "FinCo",
+                        "source": "LINE群組",
+                        "source_note": "TW Backend 社群",
+                        "opened_at": "2026-12-06",
+                        "jd_text": "群組內推職缺",
+                    },
+                    {
+                        "title": "Rust Infra Engineer",
+                        "company": "EdgeLab",
+                        "source": "discord",
+                        "opened_at": "2026-12-05",
+                    },
+                ]
+            },
+        )
+    )
+
+    all_jobs = mcp_server.list_notion_jobs()
+    assert all_jobs["total"] == 4
+    assert {j["source"] for j in all_jobs["jobs"]} == {"linkedin_mail", "threads", "line", "discord"}
+
+    # 依來源過濾（MCP 與 HTTP API）
+    threads_only = mcp_server.list_notion_jobs(source="threads")
+    assert threads_only["total"] == 1
+    assert threads_only["jobs"][0]["source_note"] == "Threads 內推貼文"
+
+    line_api = client.get("/api/notion-jobs?source=line_group")
+    assert line_api.status_code == 200
+    assert len(line_api.json()["jobs"]) == 1
+    assert line_api.json()["jobs"][0]["company"] == "FinCo"

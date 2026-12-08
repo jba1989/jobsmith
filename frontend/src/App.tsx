@@ -31,7 +31,7 @@ import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2,
 const NAV: NavItem<Tab>[] = [
   { id: "search", label: "自動找職缺", icon: Compass, href: pathForTab("search") },
   { id: "searches", label: "搜尋紀錄", icon: Search, href: pathForTab("searches") },
-  { id: "notionJobs", label: "Notion 職缺", icon: BookOpen, href: pathForTab("notionJobs") },
+  { id: "notionJobs", label: "匯入職缺", icon: BookOpen, href: pathForTab("notionJobs") },
   { id: "history", label: "我的投遞包", icon: Archive, href: pathForTab("history") },
   { id: "pipeline", label: "投遞包工作台", icon: Workflow, href: pathForTab("pipeline") },
   { id: "interview", label: "面試模擬", icon: MessagesSquare, href: pathForTab("interview") },

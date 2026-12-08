@@ -2373,6 +2373,9 @@ def contributions_import(body: ContributionsImportBody):
 
 
 class NotionJobBody(BaseModel):
+    source: str = ""
+    source_url: str = ""
+    source_note: str = ""
     notion_url: str = ""
     title: str
     company: str = ""
@@ -2397,17 +2400,18 @@ class NotionJobBody(BaseModel):
 
 class NotionJobsImportBody(BaseModel):
     items: list[NotionJobBody]
+    default_source: str = "notion"
 
 
 @app.get("/api/notion-jobs")
-def notion_jobs_list():
-    return {"jobs": _notion_jobs.list_notion_jobs()}
+def notion_jobs_list(source: str | None = None):
+    return {"jobs": _notion_jobs.list_notion_jobs(source=source)}
 
 
 @app.post("/api/notion-jobs")
 def notion_jobs_create(body: NotionJobBody):
     try:
-        item = _notion_jobs.create_notion_job(body.model_dump())
+        item = _notion_jobs.create_notion_job(body.model_dump(), default_source="manual")
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"job": item}
@@ -2420,21 +2424,24 @@ def notion_jobs_update(jid: int, body: NotionJobBody):
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     if item is None:
-        return JSONResponse({"error": "找不到該筆 Notion 職缺"}, status_code=404)
+        return JSONResponse({"error": "找不到該筆匯入職缺"}, status_code=404)
     return {"job": item}
 
 
 @app.delete("/api/notion-jobs/{jid}")
 def notion_jobs_delete(jid: int):
     if not _notion_jobs.delete_notion_job(jid):
-        return JSONResponse({"error": "找不到該筆 Notion 職缺"}, status_code=404)
+        return JSONResponse({"error": "找不到該筆匯入職缺"}, status_code=404)
     return {"ok": True}
 
 
 @app.post("/api/notion-jobs/import")
 def notion_jobs_import(body: NotionJobsImportBody):
     try:
-        result = _notion_jobs.import_notion_jobs([item.model_dump() for item in body.items])
+        result = _notion_jobs.import_notion_jobs(
+            [item.model_dump() for item in body.items],
+            default_source=body.default_source or "notion",
+        )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"ok": True, **result}
