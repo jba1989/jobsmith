@@ -76,6 +76,7 @@ from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
 from app.store import memory as _memory
+from app.store import notion_jobs as _notion_jobs
 from app.store import resume_checks as _resume_checks
 from app.store import searches as _searches
 
@@ -1249,6 +1250,7 @@ class JDFetchBody(BaseModel):
 
 class CompanyResearchBody(BaseModel):
     company: str
+    force_refresh: bool = False
 
 
 _JD_FETCH_SEM = threading.BoundedSemaphore(2)
@@ -1370,9 +1372,12 @@ def company_research_endpoint(body: CompanyResearchBody):
         return JSONResponse({"error": "請提供公司名稱。"}, status_code=400)
 
     key = job_cache.normalize_company_key(company, "research")
-    cached = job_cache.get_cached_company(key)
-    if cached is not None:
-        return {"brief": cached, "cached": True}
+    if not body.force_refresh:
+        cached = job_cache.get_cached_company(
+            key, ttl_seconds=job_cache.COMPANY_RESEARCH_TTL_SECONDS
+        )
+        if cached is not None:
+            return {"brief": cached, "cached": True}
 
     if not _COMPANY_RESEARCH_SEM.acquire(timeout=5):
         return JSONResponse(
@@ -2254,6 +2259,7 @@ def privacy_data_delete():
         _resume_checks.delete_all_checks()
         _history.delete_all_packages()
         _contributions.delete_all_contributions()
+        _notion_jobs.delete_all_notion_jobs()
     return {"ok": True}
 
 
@@ -2366,6 +2372,74 @@ def contributions_import(body: ContributionsImportBody):
     return {"ok": True, **result}
 
 
+class NotionJobBody(BaseModel):
+    notion_url: str = ""
+    title: str
+    company: str = ""
+    opened_at: str = ""
+    location: str = ""
+    remote_policy: str = "Unknown"
+    salary: str = ""
+    priority: str = "Medium"
+    application_status: str = "Researching"
+    jd_url: str = ""
+    skill_match: float | None = None
+    experience_match: float | None = None
+    target_career_path: list[str] = []
+    career_capital: list[str] = []
+    transferable_experience: str = ""
+    experience_gap: str = ""
+    knowledge_gap: str = ""
+    career_increment: str = ""
+    jd_text: str = ""
+    company_summary: str = ""
+
+
+class NotionJobsImportBody(BaseModel):
+    items: list[NotionJobBody]
+
+
+@app.get("/api/notion-jobs")
+def notion_jobs_list():
+    return {"jobs": _notion_jobs.list_notion_jobs()}
+
+
+@app.post("/api/notion-jobs")
+def notion_jobs_create(body: NotionJobBody):
+    try:
+        item = _notion_jobs.create_notion_job(body.model_dump())
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"job": item}
+
+
+@app.put("/api/notion-jobs/{jid}")
+def notion_jobs_update(jid: int, body: NotionJobBody):
+    try:
+        item = _notion_jobs.update_notion_job(jid, body.model_dump())
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if item is None:
+        return JSONResponse({"error": "找不到該筆 Notion 職缺"}, status_code=404)
+    return {"job": item}
+
+
+@app.delete("/api/notion-jobs/{jid}")
+def notion_jobs_delete(jid: int):
+    if not _notion_jobs.delete_notion_job(jid):
+        return JSONResponse({"error": "找不到該筆 Notion 職缺"}, status_code=404)
+    return {"ok": True}
+
+
+@app.post("/api/notion-jobs/import")
+def notion_jobs_import(body: NotionJobsImportBody):
+    try:
+        result = _notion_jobs.import_notion_jobs([item.model_dump() for item in body.items])
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"ok": True, **result}
+
+
 @app.get("/api/resume/checks")
 def resume_checks_list():
     return {"checks": _resume_checks.list_checks()}
@@ -2430,6 +2504,7 @@ def index():
 _SPA_ROUTES = (
     "/search",
     "/searches",
+    "/notion-jobs",
     "/history",
     "/pipeline",
     "/interview",

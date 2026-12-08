@@ -7,6 +7,7 @@ import time
 from app.store import db
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60  # 24 小時
+COMPANY_RESEARCH_TTL_SECONDS = 30 * 24 * 60 * 60  # 公司情報保存 30 天，超過再更新
 
 
 def normalize_company_key(company: str, kind: str = "source") -> str:
@@ -125,3 +126,34 @@ def save_cached_company(key: str, company: str, info: dict) -> None:
             (key, company, info_json, now),
         )
         conn.commit()
+
+
+def get_cached_companies_map(
+    companies: list[str],
+    *,
+    kind: str = "research",
+    ttl_seconds: int = COMPANY_RESEARCH_TTL_SECONDS,
+) -> dict[str, dict]:
+    """批次讀取多間公司未過期的快取資訊，回傳 {normalized_key: info_dict}。"""
+    keys = list({normalize_company_key(c, kind) for c in companies if (c or "").strip()})
+    if not keys:
+        return {}
+    placeholders = ",".join("?" for _ in keys)
+    conn = db.get_conn()
+    with db.LOCK:
+        rows = conn.execute(
+            f"SELECT cache_key, info_json, fetched_at FROM company_cache WHERE cache_key IN ({placeholders})",
+            keys,
+        ).fetchall()
+    now = time.time()
+    result: dict[str, dict] = {}
+    for row in rows:
+        if now - float(row["fetched_at"] or 0) > ttl_seconds:
+            continue
+        try:
+            data = json.loads(row["info_json"] or "{}")
+            if isinstance(data, dict) and data:
+                result[row["cache_key"]] = data
+        except (TypeError, ValueError):
+            continue
+    return result

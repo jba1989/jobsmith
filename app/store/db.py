@@ -60,6 +60,16 @@ def _init(conn: sqlite3.Connection) -> None:
         "company TEXT NOT NULL, role TEXT, project TEXT, value INTEGER NOT NULL DEFAULT 3, "
         "senior_story INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, impact TEXT, "
         "categories_json TEXT, skills_json TEXT, issue_url TEXT, story_json TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS notion_jobs("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, "
+        "notion_url TEXT, title TEXT NOT NULL, company TEXT NOT NULL, "
+        "opened_at TEXT, location TEXT, remote_policy TEXT, salary TEXT, "
+        "priority TEXT, application_status TEXT, jd_url TEXT, "
+        "skill_match REAL, experience_match REAL, "
+        "target_career_path_json TEXT, career_capital_json TEXT, "
+        "transferable_experience TEXT, experience_gap TEXT, knowledge_gap TEXT, "
+        "career_increment TEXT, jd_text TEXT, company_summary TEXT)")
     conn.commit()
 
 

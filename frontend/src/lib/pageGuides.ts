@@ -530,6 +530,50 @@ export const PAGE_GUIDES: Record<Tab, PageGuide> = {
     ],
   },
 
+  notionJobs: {
+    id: "notionJobs",
+    title: "Notion 職缺",
+    route: pathForTab("notionJobs"),
+    category: "找缺準備",
+    summary: "獨立管理從 Notion 匯入的職缺，不與「自動找職缺」結果混雜，並依職缺開啟日期判斷近期機會。",
+    whenToUse: "想把平常整理在 Notion 的職缺匯入 Jobsmith 集中篩選、確認開啟時間、查證公司情報並產生客製化投遞包時使用。",
+    steps: [
+      "**匯入或新增職缺**：透過 MCP（`import_notion_jobs`）、JSON 貼上匯入或手動新增 Notion 職缺。",
+      "**依開啟日期篩選**：利用頂部統計卡與時間篩選（近 7 天 / 14 天 / 30 天 / 超過 30 天）優先處理近期職缺。",
+      "**查證公司與產生投遞包**：展開卡片查看 Gap 與 AI 公司情報（DB 保存 30 天，同公司職缺自動共用），直接一鍵送進「投遞包工作台」。",
+    ],
+    flow: [
+      {
+        node: "1. 獨立資料池與開啟日期排序",
+        kind: "process",
+        bullets: [
+          "Notion 職缺存於本機獨立資料表，不會混入「自動找職缺」結果。",
+          "預設依 **開啟日期（Date Found）** 由新到舊排序，並標記距今天數。",
+        ],
+      },
+      {
+        node: "2. 公司情報 30 天 DB 快取共用",
+        kind: "decision",
+        bullets: [
+          "同一間公司的多個職缺共用 SQLite `company_cache`（保存 **30 天**），超過 30 天或手動點重新查證才會再次呼叫 AI。",
+        ],
+      },
+    ],
+    rules: [
+      { label: "公司情報保存期限", value: "AI 查證的公司資訊會在 SQLite 保存 **30 天**，同公司不同職缺免重複查詢。" },
+      { label: "去重更新機制", value: "匯入時依 `notion_url`（或 `公司 + 職稱`）自動更新既有紀錄，不重複建檔。" },
+    ],
+    aiUsage: {
+      usesAi: true,
+      summary: "列表、篩選與 30 天內已快取的公司情報完全不耗用 AI；僅在點擊「AI 查證公司情報」或「重新查證」時呼叫公司研究模型。",
+      prompts: [],
+    },
+    relations: [
+      { id: "pipeline", label: "挑一筆近期職缺產生投遞包" },
+      { id: "search", label: "回到自動找職缺探索更多機會" },
+    ],
+  },
+
   resume: {
     id: "resume",
     title: "履歷健檢",

@@ -1,6 +1,7 @@
 export type Tab =
   | "search"
   | "searches"
+  | "notionJobs"
   | "resume"
   | "resumeChecks"
   | "pipeline"
@@ -14,6 +15,7 @@ export const DEFAULT_TAB: Tab = "search"
 export const TAB_PATHS: Record<Tab, string> = {
   search: "/search",
   searches: "/searches",
+  notionJobs: "/notion-jobs",
   history: "/history",
   pipeline: "/pipeline",
   interview: "/interview",
