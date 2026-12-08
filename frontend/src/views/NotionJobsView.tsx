@@ -576,7 +576,7 @@ export function NotionJobsView({
     setLoading(true)
     setError("")
     try {
-      const r = await fetch("/api/notion-jobs")
+      const r = await fetch("/api/inbox")
       const data = await r.json()
       applyLoadedJobs((data.jobs || []) as NotionJob[])
     } catch {
@@ -589,7 +589,7 @@ export function NotionJobsView({
   useEffect(() => {
     if (!active) return
     let cancelled = false
-    fetch("/api/notion-jobs")
+    fetch("/api/inbox")
       .then((r) => r.json())
       .then((data) => {
         if (!cancelled) applyLoadedJobs((data.jobs || []) as NotionJob[])
@@ -608,7 +608,7 @@ export function NotionJobsView({
   }
 
   async function handleDelete(id: number) {
-    const r = await fetch(`/api/notion-jobs/${id}`, { method: "DELETE" })
+    const r = await fetch(`/api/inbox/${id}`, { method: "DELETE" })
     if (r.ok) {
       setJobs((prev) => prev.filter((j) => j.id !== id))
     }
@@ -620,7 +620,7 @@ export function NotionJobsView({
     try {
       const parsed = JSON.parse(importText)
       const items = Array.isArray(parsed) ? parsed : [parsed]
-      const r = await fetch("/api/notion-jobs/import", {
+      const r = await fetch("/api/inbox/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items }),
@@ -641,7 +641,7 @@ export function NotionJobsView({
 
   async function handleCreateSubmit() {
     if (!newForm.title.trim()) return
-    const r = await fetch("/api/notion-jobs", {
+    const r = await fetch("/api/inbox", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(newForm),

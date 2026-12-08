@@ -2403,12 +2403,14 @@ class NotionJobsImportBody(BaseModel):
     default_source: str = "notion"
 
 
-@app.get("/api/notion-jobs")
+@app.get("/api/inbox")
+@app.get("/api/notion-jobs", include_in_schema=False)
 def notion_jobs_list(source: str | None = None):
     return {"jobs": _notion_jobs.list_notion_jobs(source=source)}
 
 
-@app.post("/api/notion-jobs")
+@app.post("/api/inbox")
+@app.post("/api/notion-jobs", include_in_schema=False)
 def notion_jobs_create(body: NotionJobBody):
     try:
         item = _notion_jobs.create_notion_job(body.model_dump(), default_source="manual")
@@ -2417,7 +2419,8 @@ def notion_jobs_create(body: NotionJobBody):
     return {"job": item}
 
 
-@app.put("/api/notion-jobs/{jid}")
+@app.put("/api/inbox/{jid}")
+@app.put("/api/notion-jobs/{jid}", include_in_schema=False)
 def notion_jobs_update(jid: int, body: NotionJobBody):
     try:
         item = _notion_jobs.update_notion_job(jid, body.model_dump())
@@ -2428,14 +2431,16 @@ def notion_jobs_update(jid: int, body: NotionJobBody):
     return {"job": item}
 
 
-@app.delete("/api/notion-jobs/{jid}")
+@app.delete("/api/inbox/{jid}")
+@app.delete("/api/notion-jobs/{jid}", include_in_schema=False)
 def notion_jobs_delete(jid: int):
     if not _notion_jobs.delete_notion_job(jid):
         return JSONResponse({"error": "找不到該筆匯入職缺"}, status_code=404)
     return {"ok": True}
 
 
-@app.post("/api/notion-jobs/import")
+@app.post("/api/inbox/import")
+@app.post("/api/notion-jobs/import", include_in_schema=False)
 def notion_jobs_import(body: NotionJobsImportBody):
     try:
         result = _notion_jobs.import_notion_jobs(
@@ -2511,6 +2516,7 @@ def index():
 _SPA_ROUTES = (
     "/search",
     "/searches",
+    "/inbox",
     "/notion-jobs",
     "/history",
     "/pipeline",

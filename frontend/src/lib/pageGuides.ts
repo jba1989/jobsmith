@@ -530,10 +530,10 @@ export const PAGE_GUIDES: Record<Tab, PageGuide> = {
     ],
   },
 
-  notionJobs: {
-    id: "notionJobs",
+  inbox: {
+    id: "inbox",
     title: "匯入職缺",
-    route: pathForTab("notionJobs"),
+    route: pathForTab("inbox"),
     category: "找缺準備",
     summary: "獨立管理從 Notion、Gmail（LinkedIn 推薦信）、Threads、LINE 群組等管道匯入的職缺，不與「自動找職缺」結果混雜，並依開啟日期判斷近期機會。",
     whenToUse: "想把外部 AI 工作流或日常從 Notion、Email、Threads、LINE 社群收集到的職缺匯入 Jobsmith 集中篩選、確認新鮮度與產生客製化投遞包時使用。",
