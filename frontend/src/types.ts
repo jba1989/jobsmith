@@ -258,6 +258,9 @@ export interface NotionJob {
   id: number;
   created_at: string;
   updated_at: string;
+  source?: string;
+  source_url?: string;
+  source_note?: string;
   notion_url: string;
   title: string;
   company: string;

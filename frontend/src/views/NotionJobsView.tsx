@@ -7,6 +7,7 @@ import type {
   NotionJob,
   UserProfile,
 } from "../types"
+import { SRC_LABEL } from "../lib/sources"
 import {
   fetchCompanyResearch,
   fetchJobDetail,
@@ -37,6 +38,24 @@ import {
 
 type RecencyFilter = "all" | "7d" | "14d" | "30d" | "30d_plus"
 type SortKey = "date_desc" | "fit_desc" | "priority"
+
+const SOURCE_META: Record<string, { label: string; cls: string }> = {
+  notion: { label: "Notion", cls: "bg-slate-900 text-white border-slate-900" },
+  linkedin_mail: { label: "LinkedIn 信件", cls: "bg-sky-50 text-sky-800 border-sky-200" },
+  mail: { label: "Email / Gmail", cls: "bg-blue-50 text-blue-800 border-blue-200" },
+  threads: { label: "Threads", cls: "bg-purple-50 text-purple-800 border-purple-200" },
+  line: { label: "LINE 群組", cls: "bg-emerald-50 text-emerald-800 border-emerald-200" },
+  manual: { label: "手動收集", cls: "bg-slate-100 text-slate-700 border-slate-200" },
+}
+
+function getSourceMeta(source?: string) {
+  const key = (source || "notion").trim().toLowerCase()
+  if (SOURCE_META[key]) return SOURCE_META[key]
+  return {
+    label: SRC_LABEL[key] || source || "外部匯入",
+    cls: "bg-indigo-50 text-indigo-800 border-indigo-200",
+  }
+}
 
 function daysSince(dateStr: string): number | null {
   const s = (dateStr || "").trim()
@@ -111,15 +130,16 @@ function normalizeWorkMode(policy: string): JobPosting["work_mode"] {
 
 function toJobMatch(job: NotionJob): JobMatch {
   const score = computeFitScore(job)
+  const srcUrl = job.jd_url || job.source_url || job.notion_url || ""
   return {
     job: {
-      source: "notion",
+      source: job.source || "notion",
       title: job.title,
       company: job.company,
       location: job.location || null,
       salary: job.salary || null,
-      url: job.jd_url || job.notion_url || "",
-      snippet: job.transferable_experience || job.career_increment || null,
+      url: srcUrl,
+      snippet: job.transferable_experience || job.career_increment || job.jd_text || null,
       requirements: [...(job.target_career_path || []), ...(job.career_capital || [])],
       work_mode: normalizeWorkMode(job.remote_policy),
       work_mode_origin: job.remote_policy && job.remote_policy !== "Unknown" ? "source" : "unknown",
@@ -135,9 +155,11 @@ function toJobMatch(job: NotionJob): JobMatch {
 function buildSeedJdText(job: NotionJob, detail?: JobDetailData | null): string {
   if (detail?.text) return detail.text
   if (job.jd_text) return job.jd_text
+  const srcMeta = getSourceMeta(job.source)
   const lines = [
     `職缺：${job.title}`,
     `公司：${job.company}`,
+    `收集來源：${srcMeta.label}${job.source_note ? `（${job.source_note}）` : ""}`,
     job.location ? `地點：${job.location}` : "",
     job.remote_policy ? `工作型態：${job.remote_policy}` : "",
     job.salary ? `薪資：${job.salary}` : "",
@@ -202,6 +224,9 @@ function NotionJobCard({
   const score = computeFitScore(job)
   const band = fitBand(score)
   const rec = recencyMeta(job.opened_at)
+  const srcMeta = getSourceMeta(job.source)
+  const originLink = job.source_url || job.notion_url || ""
+  const originIsHttp = originLink.startsWith("http://") || originLink.startsWith("https://")
 
   async function toggleExpand() {
     const next = !expanded
@@ -247,14 +272,17 @@ function NotionJobCard({
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <a
-              href={job.jd_url || job.notion_url || "#"}
-              target="_blank"
+              href={job.jd_url || (originIsHttp ? originLink : "#")}
+              target={job.jd_url || originIsHttp ? "_blank" : undefined}
               rel="noreferrer"
               onClick={(e) => e.stopPropagation()}
               className="font-medium text-slate-900 hover:text-brand-700 hover:underline rounded"
             >
               {job.title}
             </a>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${srcMeta.cls}`}>
+              {srcMeta.label}
+            </span>
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${rec.cls}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${rec.dot}`} />
               {rec.label}
@@ -277,12 +305,18 @@ function NotionJobCard({
             {job.company}
             {job.location ? `｜${job.location}` : ""}
             {job.salary ? `｜${job.salary}` : ""}
+            {job.source_note ? `｜來源備註：${job.source_note}` : ""}
           </p>
 
           {job.transferable_experience && (
             <p className="text-sm text-slate-700 mt-1 line-clamp-2">
               <span className="font-medium text-emerald-700">可轉移經驗：</span>
               {job.transferable_experience}
+            </p>
+          )}
+          {!job.transferable_experience && job.jd_text && (
+            <p className="text-sm text-slate-600 mt-1 line-clamp-2">
+              {job.jd_text}
             </p>
           )}
 
@@ -384,17 +418,26 @@ function NotionJobCard({
             {effectiveBrief && <CompanyBriefPanel brief={effectiveBrief} />}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            <div className="rounded-lg bg-emerald-50/50 border border-emerald-200/70 p-3 space-y-1">
-              <div className="font-semibold text-emerald-800">可轉移經驗（Transferable Experience）</div>
-              <p className="text-slate-700 leading-relaxed">{job.transferable_experience || "尚未填寫"}</p>
+          {(job.transferable_experience || job.experience_gap || job.knowledge_gap) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg bg-emerald-50/50 border border-emerald-200/70 p-3 space-y-1">
+                <div className="font-semibold text-emerald-800">可轉移經驗（Transferable Experience）</div>
+                <p className="text-slate-700 leading-relaxed">{job.transferable_experience || "尚未填寫"}</p>
+              </div>
+              <div className="rounded-lg bg-amber-50/50 border border-amber-200/70 p-3 space-y-1">
+                <div className="font-semibold text-amber-800">經驗與知識落差（Gap）</div>
+                <p className="text-slate-700 leading-relaxed"><strong>Experience Gap：</strong>{job.experience_gap || "無"}</p>
+                <p className="text-slate-700 leading-relaxed"><strong>Knowledge Gap：</strong>{job.knowledge_gap || "無"}</p>
+              </div>
             </div>
-            <div className="rounded-lg bg-amber-50/50 border border-amber-200/70 p-3 space-y-1">
-              <div className="font-semibold text-amber-800">經驗與知識落差（Gap）</div>
-              <p className="text-slate-700 leading-relaxed"><strong>Experience Gap：</strong>{job.experience_gap || "無"}</p>
-              <p className="text-slate-700 leading-relaxed"><strong>Knowledge Gap：</strong>{job.knowledge_gap || "無"}</p>
+          )}
+
+          {job.jd_text && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5 text-xs text-slate-700">
+              <div className="font-semibold text-slate-900">匯入職缺原文／貼文內容</div>
+              <p className="whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">{job.jd_text}</p>
             </div>
-          </div>
+          )}
 
           {job.career_increment && (
             <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700">
@@ -446,19 +489,21 @@ function NotionJobCard({
               {job.career_capital.map((c, idx) => (
                 <Badge key={idx} tone="brand">{c}</Badge>
               ))}
-              <span className="text-slate-500">
-                Skill Match: <strong>{job.skill_match ?? "-"}</strong> / Exp Match: <strong>{job.experience_match ?? "-"}</strong>
-              </span>
+              {(job.skill_match !== null || job.experience_match !== null) && (
+                <span className="text-slate-500">
+                  Skill Match: <strong>{job.skill_match ?? "-"}</strong> / Exp Match: <strong>{job.experience_match ?? "-"}</strong>
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-3">
-              {job.notion_url && (
+              {originIsHttp && (
                 <a
-                  href={job.notion_url}
+                  href={originLink}
                   target="_blank"
                   rel="noreferrer"
                   className="text-brand-600 hover:underline font-medium inline-flex items-center gap-1"
                 >
-                  開啟 Notion 原頁 <ExternalLink className="w-3 h-3" />
+                  開啟{srcMeta.label}原頁 <ExternalLink className="w-3 h-3" />
                 </a>
               )}
               <button
@@ -488,6 +533,7 @@ export function NotionJobsView({
   const [error, setError] = useState("")
   const [query, setQuery] = useState("")
   const [recency, setRecency] = useState<RecencyFilter>("all")
+  const [sourceFilter, setSourceFilter] = useState<string>("all")
   const [remoteFilter, setRemoteFilter] = useState<string>("all")
   const [statusFilter, setStatusFilter] = useState<string>("all")
   const [sortBy, setSortBy] = useState<SortKey>("date_desc")
@@ -500,13 +546,31 @@ export function NotionJobsView({
   const [newForm, setNewForm] = useState({
     title: "",
     company: "",
+    source: "notion",
+    source_url: "",
+    source_note: "",
     opened_at: new Date().toISOString().slice(0, 10),
     location: "",
     remote_policy: "Remote",
     jd_url: "",
+    jd_text: "",
     priority: "Medium",
     application_status: "Researching",
   })
+
+  const applyLoadedJobs = useCallback((list: NotionJob[]) => {
+    setJobs(list)
+    const seeded: Record<string, CompanyBrief> = {}
+    for (const j of list) {
+      if (j.company && j.company_brief) {
+        seedCompanyBriefCache(j.company, j.company_brief)
+        seeded[j.company.trim().toLowerCase()] = j.company_brief
+      }
+    }
+    if (Object.keys(seeded).length > 0) {
+      setCompanyBriefs((prev) => ({ ...prev, ...seeded }))
+    }
+  }, [])
 
   const loadJobs = useCallback(async () => {
     setLoading(true)
@@ -514,30 +578,29 @@ export function NotionJobsView({
     try {
       const r = await fetch("/api/notion-jobs")
       const data = await r.json()
-      const list = (data.jobs || []) as NotionJob[]
-      setJobs(list)
-      const seeded: Record<string, CompanyBrief> = {}
-      for (const j of list) {
-        if (j.company && j.company_brief) {
-          seedCompanyBriefCache(j.company, j.company_brief)
-          seeded[j.company.trim().toLowerCase()] = j.company_brief
-        }
-      }
-      if (Object.keys(seeded).length > 0) {
-        setCompanyBriefs((prev) => ({ ...prev, ...seeded }))
-      }
+      applyLoadedJobs((data.jobs || []) as NotionJob[])
     } catch {
-      setError("無法讀取 Notion 職缺列表")
+      setError("無法讀取匯入職缺列表")
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [applyLoadedJobs])
 
   useEffect(() => {
-    if (active) {
-      loadJobs()
+    if (!active) return
+    let cancelled = false
+    fetch("/api/notion-jobs")
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled) applyLoadedJobs((data.jobs || []) as NotionJob[])
+      })
+      .catch(() => {
+        if (!cancelled) setError("無法讀取匯入職缺列表")
+      })
+    return () => {
+      cancelled = true
     }
-  }, [active, loadJobs])
+  }, [active, applyLoadedJobs])
 
   function handleBriefLoaded(company: string, brief: CompanyBrief) {
     const key = company.trim().toLowerCase()
@@ -588,10 +651,14 @@ export function NotionJobsView({
       setNewForm({
         title: "",
         company: "",
+        source: "notion",
+        source_url: "",
+        source_note: "",
         opened_at: new Date().toISOString().slice(0, 10),
         location: "",
         remote_policy: "Remote",
         jd_url: "",
+        jd_text: "",
         priority: "Medium",
         application_status: "Researching",
       })
@@ -613,6 +680,14 @@ export function NotionJobsView({
     return { total: jobs.length, within7, within14, older30 }
   }, [jobs])
 
+  const availableSources = useMemo(() => {
+    const s = new Set<string>(["notion", "linkedin_mail", "mail", "threads", "line"])
+    for (const j of jobs) {
+      if (j.source) s.add(j.source)
+    }
+    return [...s]
+  }, [jobs])
+
   const statuses = useMemo(
     () => [...new Set(jobs.map((j) => j.application_status).filter(Boolean))],
     [jobs],
@@ -628,6 +703,7 @@ export function NotionJobsView({
         if (recency === "14d" && (d === null || d > 14)) return false
         if (recency === "30d" && (d === null || d > 30)) return false
         if (recency === "30d_plus" && (d === null || d <= 30)) return false
+        if (sourceFilter !== "all" && (j.source || "notion") !== sourceFilter) return false
         if (remoteFilter !== "all" && j.remote_policy !== remoteFilter) return false
         if (statusFilter !== "all" && j.application_status !== statusFilter) return false
         if (q) {
@@ -635,9 +711,12 @@ export function NotionJobsView({
             j.title,
             j.company,
             j.location,
+            j.source,
+            j.source_note,
             j.transferable_experience,
             j.experience_gap,
             j.knowledge_gap,
+            j.jd_text,
             ...j.target_career_path,
             ...j.career_capital,
           ]
@@ -659,18 +738,18 @@ export function NotionJobsView({
           || (b.opened_at || "").localeCompare(a.opened_at || "")
         )
       })
-  }, [jobs, query, recency, remoteFilter, statusFilter, sortBy])
+  }, [jobs, query, recency, sourceFilter, remoteFilter, statusFilter, sortBy])
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900">Notion 職缺</h1>
-            <Badge tone="brand">獨立匯入池</Badge>
+            <h1 className="text-xl font-bold text-slate-900">匯入職缺</h1>
+            <Badge tone="brand">多來源收集池</Badge>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            匯入自 Notion 的職缺列表（與「自動找職缺」分開管理），依職缺開啟日期判斷近期機會，同公司情報於 DB 保存 30 天共用。
+            獨立管理從 Notion、Gmail（LinkedIn 推薦信）、Threads、LINE 群組等來源匯入的職缺，依開啟日期判斷近期機會，同公司情報於 DB 保存 30 天共用。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -731,7 +810,7 @@ export function NotionJobsView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜尋職稱、公司、地點、技術或 Gap..."
+              placeholder="搜尋職稱、公司、來源備註、地點、技術或 Gap..."
               className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-200"
             />
           </div>
@@ -750,6 +829,37 @@ export function NotionJobsView({
             <span className="text-xs text-slate-500 ml-1">
               顯示 {visibleJobs.length} / {jobs.length} 筆
             </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-500 font-medium">來源：</span>
+            <button
+              type="button"
+              onClick={() => setSourceFilter("all")}
+              className={`px-2.5 py-1 rounded-lg border transition ${
+                sourceFilter === "all"
+                  ? "bg-brand-50 border-brand-300 text-brand-700 font-medium"
+                  : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              全部來源
+            </button>
+            {availableSources.map((src) => (
+              <button
+                key={src}
+                type="button"
+                onClick={() => setSourceFilter(src)}
+                className={`px-2.5 py-1 rounded-lg border transition ${
+                  sourceFilter === src
+                    ? "bg-brand-50 border-brand-300 text-brand-700 font-medium"
+                    : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {getSourceMeta(src).label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -815,11 +925,11 @@ export function NotionJobsView({
       {visibleJobs.length === 0 ? (
         <EmptyState
           icon={BookOpen}
-          title={jobs.length === 0 ? "尚未匯入 Notion 職缺" : "沒有符合篩選條件的職缺"}
+          title={jobs.length === 0 ? "尚未匯入外部收集職缺" : "沒有符合篩選條件的職缺"}
           desc={
             jobs.length === 0
-              ? "可透過 Jobsmith MCP（import_notion_jobs）從 Notion 同步，或點右上「匯入 JSON」/「新增職缺」。"
-              : "試著放寬開啟時間範圍、工作型態或搜尋關鍵字。"
+              ? "可請 AI Agent 呼叫 MCP（get_job_import_spec / import_collected_jobs）從 Notion、Gmail、Threads 或 LINE 群組匯入，或點右上「匯入 JSON」/「新增職缺」。"
+              : "試著放寬來源、開啟時間範圍、工作型態或搜尋關鍵字。"
           }
         />
       ) : (
@@ -841,20 +951,20 @@ export function NotionJobsView({
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] grid place-items-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">匯入 Notion 職缺 JSON</h3>
+              <h3 className="text-base font-bold text-slate-900">匯入外部收集職缺 JSON</h3>
               <button type="button" onClick={() => setImportOpen(false)} className="text-slate-400 hover:text-slate-600 p-1">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-600">
-              貼上 JSON 陣列（含 `title`、`company`、`opened_at`、`jd_url`、`notion_url` 等欄位），或直接請 AI 透過 MCP `import_notion_jobs` 匯入。
+            <p className="text-xs text-slate-600 leading-relaxed">
+              支援多來源欄位：`source`（`notion` / `linkedin_mail` / `mail` / `threads` / `line` / 自訂代碼）、`source_url`、`source_note`、`opened_at`（`YYYY-MM-DD`）、`jd_url`、`jd_text`。外部 AI Agent 亦可直接呼叫 MCP `get_job_import_spec` 與 `import_collected_jobs`。
             </p>
             <textarea
               rows={7}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               className="w-full rounded-lg border border-slate-300 p-2.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-200"
-              placeholder='[{"title": "Google｜Senior Engineer", "company": "Google", "opened_at": "2026-12-05", "remote_policy": "Hybrid"}]'
+              placeholder='[{"title": "Senior Backend Engineer", "company": "Stripe", "source": "linkedin_mail", "source_note": "Gmail Job Alert", "opened_at": "2026-12-08", "remote_policy": "Remote"}]'
             />
             <div className="flex justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={() => setImportOpen(false)}>取消</Button>
@@ -866,9 +976,9 @@ export function NotionJobsView({
 
       {addOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] grid place-items-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full p-5 space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">新增 Notion 職缺</h3>
+              <h3 className="text-base font-bold text-slate-900">新增匯入職缺</h3>
               <button type="button" onClick={() => setAddOpen(false)} className="text-slate-400 hover:text-slate-600 p-1">
                 <X className="w-4 h-4" />
               </button>
@@ -893,20 +1003,26 @@ export function NotionJobsView({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">職缺開啟日期</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">收集來源</label>
+                <select
+                  value={newForm.source}
+                  onChange={(e) => setNewForm((f) => ({ ...f, source: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                >
+                  <option value="notion">Notion</option>
+                  <option value="linkedin_mail">LinkedIn 信件 (Gmail)</option>
+                  <option value="mail">Email / Gmail</option>
+                  <option value="threads">Threads</option>
+                  <option value="line">LINE 群組</option>
+                  <option value="manual">手動收集</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">職缺開啟／發現日期</label>
                 <input
                   type="date"
                   value={newForm.opened_at}
                   onChange={(e) => setNewForm((f) => ({ ...f, opened_at: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">地點</label>
-                <input
-                  type="text"
-                  value={newForm.location}
-                  onChange={(e) => setNewForm((f) => ({ ...f, location: e.target.value }))}
                   className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                 />
               </div>
@@ -923,12 +1039,40 @@ export function NotionJobsView({
                   <option value="Unknown">Unknown</option>
                 </select>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">地點</label>
+                <input
+                  type="text"
+                  value={newForm.location}
+                  onChange={(e) => setNewForm((f) => ({ ...f, location: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">來源備註（選填）</label>
+                <input
+                  type="text"
+                  placeholder="例：TW Backend LINE 群組"
+                  value={newForm.source_note}
+                  onChange={(e) => setNewForm((f) => ({ ...f, source_note: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-600 mb-1">JD URL</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">JD URL（選填）</label>
                 <input
                   type="url"
                   value={newForm.jd_url}
                   onChange={(e) => setNewForm((f) => ({ ...f, jd_url: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">貼文／信件職缺原文（無 JD URL 時建議填寫）</label>
+                <textarea
+                  rows={3}
+                  value={newForm.jd_text}
+                  onChange={(e) => setNewForm((f) => ({ ...f, jd_text: e.target.value }))}
                   className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                 />
               </div>

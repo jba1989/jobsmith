@@ -63,6 +63,7 @@ def _init(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS notion_jobs("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, "
+        "source TEXT DEFAULT 'notion', source_url TEXT, source_note TEXT, "
         "notion_url TEXT, title TEXT NOT NULL, company TEXT NOT NULL, "
         "opened_at TEXT, location TEXT, remote_policy TEXT, salary TEXT, "
         "priority TEXT, application_status TEXT, jd_url TEXT, "
@@ -70,6 +71,21 @@ def _init(conn: sqlite3.Connection) -> None:
         "target_career_path_json TEXT, career_capital_json TEXT, "
         "transferable_experience TEXT, experience_gap TEXT, knowledge_gap TEXT, "
         "career_increment TEXT, jd_text TEXT, company_summary TEXT)")
+    nj_cols = {r[1] for r in conn.execute("PRAGMA table_info(notion_jobs)").fetchall()}
+    if "source" not in nj_cols:
+        conn.execute("ALTER TABLE notion_jobs ADD COLUMN source TEXT DEFAULT 'notion'")
+    if "source_url" not in nj_cols:
+        conn.execute("ALTER TABLE notion_jobs ADD COLUMN source_url TEXT")
+    if "source_note" not in nj_cols:
+        conn.execute("ALTER TABLE notion_jobs ADD COLUMN source_note TEXT")
+    conn.execute(
+        "UPDATE notion_jobs SET source='notion' WHERE source IS NULL OR TRIM(source)=''"
+    )
+    conn.execute(
+        "UPDATE notion_jobs SET source_url=notion_url "
+        "WHERE (source_url IS NULL OR TRIM(source_url)='') "
+        "AND notion_url IS NOT NULL AND TRIM(notion_url)!=''"
+    )
     conn.commit()
 
 

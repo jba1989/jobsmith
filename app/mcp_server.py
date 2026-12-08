@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import Profile
 from app.store import contributions as _contributions
@@ -17,7 +18,9 @@ mcp = MCPServer(
     "jobsmith",
     instructions=(
         "讀寫本機 Jobsmith 網站（SQLite）中的個人履歷（Profile）、求職偏好（Preferences）、"
-        "職缺搜尋紀錄（Searches）、投遞包歷史（Packages）、工作貢獻庫（Contributions）與 Notion 匯入職缺（Notion Jobs）。"
+        "職缺搜尋紀錄（Searches）、投遞包歷史（Packages）、工作貢獻庫（Contributions）"
+        "與外部收集／匯入職缺（Collected / Notion Jobs，支援記錄來源如 notion、linkedin_mail、mail、threads、line、manual；"
+        "匯入前可先呼叫 get_job_import_spec 查看完整欄位格式與各來源範例，或直接呼叫 import_collected_jobs）。"
     ),
 )
 
@@ -346,13 +349,238 @@ def delete_contribution(contribution_id: int) -> dict[str, Any]:
     return {"ok": True, "id": contribution_id}
 
 
+class ImportedJobInput(BaseModel):
+    """外部收集／匯入職缺的標準單筆資料格式（自動產生 JSON Schema 供 AI Agent 對齊欄位）。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    title: str = Field(
+        ...,
+        description="必填。職缺名稱（例如 'Senior Backend Engineer' 或 'Google｜Software Engineer III'）。",
+    )
+    company: str = Field(
+        "",
+        description="公司名稱（例如 'Google'）。若留空且 title 為 '公司｜職稱' 格式，系統會自動拆出公司名稱。",
+    )
+    source: str = Field(
+        "",
+        description=(
+            "職缺收集來源代碼。建議標準值："
+            "'notion'（Notion 職缺資料庫）、"
+            "'linkedin_mail'（Gmail 收到的 LinkedIn 職缺推薦信 / Job Alert）、"
+            "'mail'（一般 Email / Gmail 獵頭信或轉寄職缺）、"
+            "'threads'（Threads 徵才／內推貼文）、"
+            "'line'（LINE 群組／社群分享職缺）、"
+            "'manual'（手動整理或口頭內推）。"
+            "亦支援任意自訂英文小寫代碼（如 'discord'、'telegram'、'slack'）。"
+        ),
+    )
+    source_url: str = Field(
+        "",
+        description=(
+            "收集來源的原始記錄網址或唯一 URI（例如 Notion 頁面 URL、Threads 貼文網址、Gmail 信件連結或 gmail://<message_id>）。"
+            "重複匯入時會優先依 source_url 去重並更新既有紀錄（upsert）。"
+        ),
+    )
+    source_note: str = Field(
+        "",
+        description=(
+            "來源補充說明，方便追溯出處（例如 'Gmail LinkedIn Job Alert 2026-12-08'、"
+            "'LINE 社群：台灣後端工程師群'、'Threads @recruiter 內推貼文'）。"
+        ),
+    )
+    opened_at: str = Field(
+        "",
+        description=(
+            "職缺開啟或收集發現日期，格式為 YYYY-MM-DD（例如 '2026-12-08'；"
+            "對應 Notion Date Found、收到信件日期或貼文發布日），供介面計算距今天數判斷是否為近期職缺。"
+        ),
+    )
+    jd_url: str = Field(
+        "",
+        description=(
+            "外部真實應徵／原始 JD 網址（例如 LinkedIn jobs/view URL、公司官網 careers URL、104/Cake 網址）。"
+            "前端展開卡片時可藉由此網址抓取完整結構化 JD。"
+        ),
+    )
+    jd_text: str = Field(
+        "",
+        description=(
+            "職缺全文或原始貼文／信件徵才內文。"
+            "若來源為 LINE 群組純文字訊息、Threads 貼文或 Email 內文且無公開 jd_url，請務必填入此欄位，以便直接產生客製化投遞包。"
+        ),
+    )
+    location: str = Field("", description="工作地點（例如 '台北，台灣'、'Taipei'、'Singapore / Remote'）。")
+    remote_policy: str = Field(
+        "Unknown",
+        description="遠端與工作型態。建議值：'Remote'、'Hybrid'、'On-site'、'Unknown'。",
+    )
+    salary: str = Field("", description="薪資範圍描述（例如 'NT$ 2.2M - 3.0M / 年'、'US$120k–160k'，未知留空）。")
+    priority: str = Field("Medium", description="優先級。建議值：'High'、'Medium'、'Low'。")
+    application_status: str = Field(
+        "Researching",
+        description=(
+            "求職追蹤狀態。建議值：'Researching'、'Interested'、'Preparing'、'Applied'、"
+            "'Recruiter Screen'、'Interview'、'Offer'、'Rejected'、'Withdrawn'、'Archived'。"
+        ),
+    )
+    skill_match: float | None = Field(
+        None,
+        description="技能匹配評分（0–10 浮點數，例如 8.8；尚未評估可傳 null）。",
+    )
+    experience_match: float | None = Field(
+        None,
+        description="經歷匹配評分（0–10 浮點數，例如 8.4；尚未評估可傳 null）。",
+    )
+    target_career_path: list[str] = Field(
+        default_factory=list,
+        description="目標職涯方向標籤陣列（例如 ['Senior Backend', 'Platform', 'AI Workflow']）。",
+    )
+    career_capital: list[str] = Field(
+        default_factory=list,
+        description="可累積的職涯資本標籤陣列（例如 ['Distributed Systems', 'Reliability', 'AI Engineering']）。",
+    )
+    transferable_experience: str = Field(
+        "",
+        description="候選人可轉移至該職缺的既有經驗亮點，或推薦信／貼文摘要重點。",
+    )
+    experience_gap: str = Field("", description="經歷落差或年資／職級／工作簽證等硬性條件待確認事項。")
+    knowledge_gap: str = Field("", description="資訊缺口或待查證問題（例如 '貼文未附完整 JD'、'需確認薪資範圍'）。")
+    career_increment: str = Field("", description="職涯增量與整體評估備註。")
+    company_summary: str = Field("", description="來源附帶的公司業務或團隊簡介（選填）。")
+    notion_url: str = Field(
+        "",
+        description="向下相容欄位：若來源為 Notion，可填 Notion 頁面網址（等同於 source='notion' 時的 source_url）。",
+    )
+
+
+def _dump_job_items(items: list[ImportedJobInput | dict[str, Any]]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, BaseModel):
+            normalized.append(item.model_dump(exclude_unset=True))
+        elif isinstance(item, dict):
+            normalized.append(dict(item))
+        else:
+            raise ValueError("Each job item must be an object/dict")
+    return normalized
+
+
+@mcp.tool()
+def get_job_import_spec() -> dict[str, Any]:
+    """取得外部職缺匯入 Jobsmith 的完整格式規範、支援來源代碼（Notion / Mail / Threads / LINE 等）與各來源 JSON 範例。
+
+    建議 AI Agent 在從 Notion、Gmail（LinkedIn 推薦信／獵頭信）、Threads 貼文或 LINE 群組訊息整理職缺並匯入前，
+    可參考此規範對齊欄位名稱、日期格式（YYYY-MM-DD）與去重規則。
+    """
+    return {
+        "target_tool": "import_collected_jobs",
+        "supported_sources": _notion_jobs.KNOWN_SOURCES,
+        "custom_source_allowed": True,
+        "date_format": "YYYY-MM-DD（填入 opened_at，用於前端判斷是否為近 7/14/30 天內開啟的近期職缺）",
+        "dedup_upsert_rules": [
+            "1. 若提供 source_url（或 notion_url），優先以該網址比對既有紀錄並更新（upsert）。",
+            "2. 若無 source_url，則以大小寫無關的 (company, title) 配對更新，避免重複建立卡片。",
+            "3. 同公司多筆不同職缺會自動共用 SQLite 內保存 30 天的 AI 公司情報快取。",
+        ],
+        "examples": {
+            "notion": {
+                "title": "Google｜Software Engineer III, Emergent AI Infrastructure",
+                "company": "Google",
+                "source": "notion",
+                "source_url": "https://app.notion.com/p/42146944c4ff8142b7edd790bad93e0a",
+                "source_note": "Notion Job Opportunities｜LinkedIn Job Radar 匯整",
+                "opened_at": "2026-12-08",
+                "jd_url": "https://www.linkedin.com/jobs/view/4492804454/",
+                "location": "Taipei",
+                "remote_policy": "On-site",
+                "priority": "Medium",
+                "application_status": "Researching",
+                "skill_match": 8.0,
+                "experience_match": 7.0,
+                "target_career_path": ["Cloud / Infrastructure", "Platform"],
+                "career_capital": ["Infrastructure", "Reliability"],
+                "transferable_experience": "Kubernetes, GCP, CI 與系統整合經驗。",
+                "experience_gap": "大規模 GPU/TPU cluster 維運經驗待補充。",
+            },
+            "linkedin_mail": {
+                "title": "Senior Backend Engineer",
+                "company": "Stripe",
+                "source": "linkedin_mail",
+                "source_url": "gmail://msg-193a8f2c0b11",
+                "source_note": "Gmail LinkedIn Job Alert 信件 (2026-12-08)",
+                "opened_at": "2026-12-08",
+                "jd_url": "https://www.linkedin.com/jobs/view/4500112233/",
+                "location": "Singapore / Remote",
+                "remote_policy": "Remote",
+                "priority": "High",
+                "application_status": "Interested",
+            },
+            "threads": {
+                "title": "AI Agent Platform Engineer（團隊直招內推）",
+                "company": "某台灣 AI 新創",
+                "source": "threads",
+                "source_url": "https://www.threads.net/@eng_lead/post/C_example123",
+                "source_note": "Threads @eng_lead 團隊內推貼文",
+                "opened_at": "2026-12-08",
+                "location": "台北（混合辦公）",
+                "remote_policy": "Hybrid",
+                "salary": "年薪 200–280 萬",
+                "jd_text": "我們正在找熟悉 Python、FastAPI、MCP / LLM Agent 架構的資深工程師，可私訊內推...",
+                "priority": "High",
+            },
+            "line": {
+                "title": "Staff Backend Engineer",
+                "company": " FinTech 團隊",
+                "source": "line",
+                "source_note": "LINE 社群：TW Backend / System Design 交流群（王大明分享）",
+                "opened_at": "2026-12-08",
+                "location": "台北市信義區",
+                "remote_policy": "Hybrid",
+                "jd_text": "群組轉貼徵才：徵 Staff Backend，熟悉高併發交易系統、PostgreSQL 調優與 Kubernetes...",
+            },
+        },
+        "item_json_schema": ImportedJobInput.model_json_schema(),
+    }
+
+
+@mcp.tool()
+def import_collected_jobs(
+    items: list[ImportedJobInput],
+    default_source: str = "notion",
+) -> dict[str, Any]:
+    """批次匯入從外部各管道（Notion、Gmail/LinkedIn 推薦信、一般 Email、Threads、LINE 群組等）收集的職缺到 Jobsmith。
+
+    - 每筆職缺會獨立存於「匯入職缺」頁面，不會混入「自動找職缺」結果。
+    - 請為每筆資料填寫 `source`（如 'notion'、'linkedin_mail'、'mail'、'threads'、'line'）、`source_note`、`source_url`
+      以及 `opened_at`（YYYY-MM-DD 職缺開啟／發現日期）；若單筆未填 `source`，則套用 `default_source`。
+    - 若無公開 `jd_url`（例如 LINE 群組訊息或 Threads 貼文），請將徵才原文填入 `jd_text`。
+    - 依 `source_url`（或無網址時 `company + title`）自動去重更新（upsert）。
+    """
+    if not items:
+        return {
+            "ok": True,
+            "imported": 0,
+            "updated": 0,
+            "sources": [],
+            "total": len(_notion_jobs.list_notion_jobs()),
+        }
+    result = _notion_jobs.import_notion_jobs(_dump_job_items(items), default_source=default_source or "notion")
+    return {
+        "ok": True,
+        **result,
+        "total": len(_notion_jobs.list_notion_jobs()),
+    }
+
+
 @mcp.tool()
 def list_notion_jobs(
     company: str | None = None,
     application_status: str | None = None,
+    source: str | None = None,
 ) -> dict[str, Any]:
-    """列出已匯入的 Notion 職缺（依開啟日期 opened_at 新→舊排序），可依公司或申請狀態篩選。"""
-    rows = _notion_jobs.list_notion_jobs()
+    """列出已匯入的外部收集職缺（依開啟日期 opened_at 新→舊排序），可依來源（source：notion/linkedin_mail/mail/threads/line 等）、公司或申請狀態篩選。"""
+    rows = _notion_jobs.list_notion_jobs(source=source)
     if company and company.strip():
         target = company.strip().casefold()
         rows = [r for r in rows if (r.get("company") or "").strip().casefold() == target]
@@ -364,10 +592,10 @@ def list_notion_jobs(
 
 @mcp.tool()
 def get_notion_job(job_id: int) -> dict[str, Any]:
-    """依 job_id 讀取單筆 Notion 職缺詳情（含 30 天內已快取的公司情報）。"""
+    """依 job_id 讀取單筆匯入職缺詳情（含來源資訊與 30 天內已快取的公司情報）。"""
     item = _notion_jobs.get_notion_job(job_id)
     if item is None:
-        return {"ok": False, "error": f"找不到 job_id={job_id} 的 Notion 職缺。"}
+        return {"ok": False, "error": f"找不到 job_id={job_id} 的匯入職缺。"}
     return {"ok": True, "job": item}
 
 
@@ -375,6 +603,9 @@ def get_notion_job(job_id: int) -> dict[str, Any]:
 def save_notion_job(
     title: str,
     company: str = "",
+    source: str = "notion",
+    source_url: str = "",
+    source_note: str = "",
     opened_at: str = "",
     notion_url: str = "",
     location: str = "",
@@ -395,10 +626,13 @@ def save_notion_job(
     company_summary: str = "",
     job_id: int | None = None,
 ) -> dict[str, Any]:
-    """新增或更新單筆 Notion 職缺（opened_at 為 YYYY-MM-DD 職缺開啟日期）。"""
+    """新增或更新單筆外部收集／匯入職缺（支援記錄 source 如 notion/linkedin_mail/mail/threads/line，以及 opened_at YYYY-MM-DD 開啟日期）。"""
     payload: dict[str, Any] = {
         "title": title,
         "company": company,
+        "source": source,
+        "source_url": source_url,
+        "source_note": source_note,
         "opened_at": opened_at,
         "notion_url": notion_url,
         "location": location,
@@ -421,37 +655,27 @@ def save_notion_job(
     if job_id is not None:
         updated = _notion_jobs.update_notion_job(job_id, payload)
         if updated is None:
-            return {"ok": False, "error": f"找不到 job_id={job_id} 的 Notion 職缺。"}
+            return {"ok": False, "error": f"找不到 job_id={job_id} 的匯入職缺。"}
         return {"ok": True, "job": updated}
-    created = _notion_jobs.create_notion_job(payload)
+    created = _notion_jobs.create_notion_job(payload, default_source=source or "notion")
     return {"ok": True, "job": created}
 
 
 @mcp.tool()
-def import_notion_jobs(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """批次匯入 Notion 職缺到 Jobsmith（依 notion_url 或 company+title 自動 upsert 去重）。
+def import_notion_jobs(items: list[ImportedJobInput]) -> dict[str, Any]:
+    """批次匯入職缺到 Jobsmith（預設 source='notion'；多來源匯入建議使用 import_collected_jobs 或在單筆指定 source）。
 
-    每筆 item 建議包含：title（必填）、company、opened_at（YYYY-MM-DD，對應 Notion Date Found）、
-    notion_url、location、remote_policy（Remote/Hybrid/On-site/Unknown）、salary、priority、
-    application_status、jd_url、skill_match、experience_match、target_career_path、career_capital、
-    transferable_experience、experience_gap、knowledge_gap、career_increment、company_summary。
+    完整欄位格式與各來源（notion / linkedin_mail / mail / threads / line）範例可參考此工具的 ImportedJobInput JSON Schema 或呼叫 get_job_import_spec。
     """
-    if not items:
-        return {"ok": True, "imported": 0, "updated": 0, "total": len(_notion_jobs.list_notion_jobs())}
-    result = _notion_jobs.import_notion_jobs(items)
-    return {
-        "ok": True,
-        **result,
-        "total": len(_notion_jobs.list_notion_jobs()),
-    }
+    return import_collected_jobs(items=items, default_source="notion")
 
 
 @mcp.tool()
 def delete_notion_job(job_id: int) -> dict[str, Any]:
-    """依 job_id 刪除一筆 Notion 職缺。"""
+    """依 job_id 刪除一筆匯入職缺。"""
     deleted = _notion_jobs.delete_notion_job(job_id)
     if not deleted:
-        return {"ok": False, "error": f"找不到 job_id={job_id} 的 Notion 職缺。"}
+        return {"ok": False, "error": f"找不到 job_id={job_id} 的匯入職缺。"}
     return {"ok": True, "id": job_id}
 
 
