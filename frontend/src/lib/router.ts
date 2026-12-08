@@ -1,7 +1,7 @@
 export type Tab =
   | "search"
   | "searches"
-  | "notionJobs"
+  | "inbox"
   | "resume"
   | "resumeChecks"
   | "pipeline"
@@ -15,7 +15,7 @@ export const DEFAULT_TAB: Tab = "search"
 export const TAB_PATHS: Record<Tab, string> = {
   search: "/search",
   searches: "/searches",
-  notionJobs: "/notion-jobs",
+  inbox: "/inbox",
   history: "/history",
   pipeline: "/pipeline",
   interview: "/interview",
@@ -33,6 +33,7 @@ const PATH_TO_TAB: Record<string, Tab> = Object.fromEntries(
 export function parseTabFromPath(pathname: string): Tab | null {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
   if (normalized === "/") return DEFAULT_TAB
+  if (normalized === "/notion-jobs") return "inbox"
   return PATH_TO_TAB[normalized] ?? null
 }
 

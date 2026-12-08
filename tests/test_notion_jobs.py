@@ -76,7 +76,7 @@ def test_notion_jobs_import_upsert_and_api():
     notion_jobs.delete_all_notion_jobs()
     client = TestClient(app)
 
-    res1 = client.post("/api/notion-jobs/import", json={
+    res1 = client.post("/api/inbox/import", json={
         "items": [
             {
                 "title": "Appier｜Senior AI Platform Engineer",
@@ -95,7 +95,7 @@ def test_notion_jobs_import_upsert_and_api():
     assert res1.json()["imported"] == 1
 
     # 相同 notion_url 重複匯入應做 update 而非新增
-    res2 = client.post("/api/notion-jobs/import", json={
+    res2 = client.post("/api/inbox/import", json={
         "items": [
             {
                 "title": "Appier｜Senior AI Platform Engineer",
@@ -113,7 +113,7 @@ def test_notion_jobs_import_upsert_and_api():
     assert res2.status_code == 200
     assert res2.json()["updated"] == 1
 
-    listed = client.get("/api/notion-jobs")
+    listed = client.get("/api/inbox")
     assert listed.status_code == 200
     jobs = listed.json()["jobs"]
     assert len(jobs) == 1
@@ -221,7 +221,7 @@ def test_multi_source_mcp_import_and_schema_spec():
     assert threads_only["total"] == 1
     assert threads_only["jobs"][0]["source_note"] == "Threads 內推貼文"
 
-    line_api = client.get("/api/notion-jobs?source=line_group")
+    line_api = client.get("/api/inbox?source=line_group")
     assert line_api.status_code == 200
     assert len(line_api.json()["jobs"]) == 1
     assert line_api.json()["jobs"][0]["company"] == "FinCo"
