@@ -45,6 +45,12 @@ export function getCachedCompanyBrief(company: string): CompanyBrief | undefined
   return companyBriefCache.get(normalizeCompanyKey(company))
 }
 
+export function seedCompanyBriefCache(company: string, brief: CompanyBrief | null | undefined): void {
+  const key = normalizeCompanyKey(company)
+  if (!key || !brief) return
+  companyBriefCache.set(key, brief)
+}
+
 export function clearJobDetailCaches(): void {
   jobDetailCache.clear()
   companyInfoCache.clear()
@@ -119,23 +125,27 @@ export async function fetchJobDetail(
 export async function fetchCompanyResearch(
   company: string,
   fetcher: typeof fetch = fetch,
+  options?: { forceRefresh?: boolean },
 ): Promise<CompanyBrief> {
   const name = (company || "").trim()
   if (!name) {
     throw new Error("缺少公司名稱")
   }
   const key = normalizeCompanyKey(name)
-  const cached = companyBriefCache.get(key)
-  if (cached) return cached
+  const forceRefresh = Boolean(options?.forceRefresh)
+  if (!forceRefresh) {
+    const cached = companyBriefCache.get(key)
+    if (cached) return cached
+  }
 
   const pending = inFlightCompanies.get(key)
-  if (pending) return pending
+  if (pending && !forceRefresh) return pending
 
   const task = (async () => {
     const r = await fetcher("/api/company/research", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ company: name }),
+      body: JSON.stringify({ company: name, force_refresh: forceRefresh }),
     })
     const payload = await r.json().catch(() => ({})) as Record<string, unknown>
     if (!r.ok) {

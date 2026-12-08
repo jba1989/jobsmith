@@ -10,13 +10,14 @@ from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
 from app.store import memory as _memory
+from app.store import notion_jobs as _notion_jobs
 from app.store import searches as _searches
 
 mcp = MCPServer(
     "jobsmith",
     instructions=(
         "讀寫本機 Jobsmith 網站（SQLite）中的個人履歷（Profile）、求職偏好（Preferences）、"
-        "職缺搜尋紀錄（Searches）、投遞包歷史（Packages）與工作貢獻庫（Contributions）。"
+        "職缺搜尋紀錄（Searches）、投遞包歷史（Packages）、工作貢獻庫（Contributions）與 Notion 匯入職缺（Notion Jobs）。"
     ),
 )
 
@@ -343,6 +344,115 @@ def delete_contribution(contribution_id: int) -> dict[str, Any]:
     if not deleted:
         return {"ok": False, "error": f"找不到 contribution_id={contribution_id} 的工作貢獻。"}
     return {"ok": True, "id": contribution_id}
+
+
+@mcp.tool()
+def list_notion_jobs(
+    company: str | None = None,
+    application_status: str | None = None,
+) -> dict[str, Any]:
+    """列出已匯入的 Notion 職缺（依開啟日期 opened_at 新→舊排序），可依公司或申請狀態篩選。"""
+    rows = _notion_jobs.list_notion_jobs()
+    if company and company.strip():
+        target = company.strip().casefold()
+        rows = [r for r in rows if (r.get("company") or "").strip().casefold() == target]
+    if application_status and application_status.strip():
+        target_status = application_status.strip().casefold()
+        rows = [r for r in rows if (r.get("application_status") or "").strip().casefold() == target_status]
+    return {"jobs": rows, "total": len(rows)}
+
+
+@mcp.tool()
+def get_notion_job(job_id: int) -> dict[str, Any]:
+    """依 job_id 讀取單筆 Notion 職缺詳情（含 30 天內已快取的公司情報）。"""
+    item = _notion_jobs.get_notion_job(job_id)
+    if item is None:
+        return {"ok": False, "error": f"找不到 job_id={job_id} 的 Notion 職缺。"}
+    return {"ok": True, "job": item}
+
+
+@mcp.tool()
+def save_notion_job(
+    title: str,
+    company: str = "",
+    opened_at: str = "",
+    notion_url: str = "",
+    location: str = "",
+    remote_policy: str = "Unknown",
+    salary: str = "",
+    priority: str = "Medium",
+    application_status: str = "Researching",
+    jd_url: str = "",
+    skill_match: float | None = None,
+    experience_match: float | None = None,
+    target_career_path: list[str] | None = None,
+    career_capital: list[str] | None = None,
+    transferable_experience: str = "",
+    experience_gap: str = "",
+    knowledge_gap: str = "",
+    career_increment: str = "",
+    jd_text: str = "",
+    company_summary: str = "",
+    job_id: int | None = None,
+) -> dict[str, Any]:
+    """新增或更新單筆 Notion 職缺（opened_at 為 YYYY-MM-DD 職缺開啟日期）。"""
+    payload: dict[str, Any] = {
+        "title": title,
+        "company": company,
+        "opened_at": opened_at,
+        "notion_url": notion_url,
+        "location": location,
+        "remote_policy": remote_policy,
+        "salary": salary,
+        "priority": priority,
+        "application_status": application_status,
+        "jd_url": jd_url,
+        "skill_match": skill_match,
+        "experience_match": experience_match,
+        "target_career_path": target_career_path or [],
+        "career_capital": career_capital or [],
+        "transferable_experience": transferable_experience,
+        "experience_gap": experience_gap,
+        "knowledge_gap": knowledge_gap,
+        "career_increment": career_increment,
+        "jd_text": jd_text,
+        "company_summary": company_summary,
+    }
+    if job_id is not None:
+        updated = _notion_jobs.update_notion_job(job_id, payload)
+        if updated is None:
+            return {"ok": False, "error": f"找不到 job_id={job_id} 的 Notion 職缺。"}
+        return {"ok": True, "job": updated}
+    created = _notion_jobs.create_notion_job(payload)
+    return {"ok": True, "job": created}
+
+
+@mcp.tool()
+def import_notion_jobs(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """批次匯入 Notion 職缺到 Jobsmith（依 notion_url 或 company+title 自動 upsert 去重）。
+
+    每筆 item 建議包含：title（必填）、company、opened_at（YYYY-MM-DD，對應 Notion Date Found）、
+    notion_url、location、remote_policy（Remote/Hybrid/On-site/Unknown）、salary、priority、
+    application_status、jd_url、skill_match、experience_match、target_career_path、career_capital、
+    transferable_experience、experience_gap、knowledge_gap、career_increment、company_summary。
+    """
+    if not items:
+        return {"ok": True, "imported": 0, "updated": 0, "total": len(_notion_jobs.list_notion_jobs())}
+    result = _notion_jobs.import_notion_jobs(items)
+    return {
+        "ok": True,
+        **result,
+        "total": len(_notion_jobs.list_notion_jobs()),
+    }
+
+
+@mcp.tool()
+def delete_notion_job(job_id: int) -> dict[str, Any]:
+    """依 job_id 刪除一筆 Notion 職缺。"""
+    deleted = _notion_jobs.delete_notion_job(job_id)
+    if not deleted:
+        return {"ok": False, "error": f"找不到 job_id={job_id} 的 Notion 職缺。"}
+    return {"ok": True, "id": job_id}
 
 
 def main() -> None:

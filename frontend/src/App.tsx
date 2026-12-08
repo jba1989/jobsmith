@@ -7,6 +7,7 @@ import { PipelineView } from "./views/PipelineView"
 import { InterviewView } from "./views/InterviewView"
 import { HistoryView } from "./views/HistoryView"
 import { SearchHistoryView } from "./views/SearchHistoryView"
+import { NotionJobsView } from "./views/NotionJobsView"
 import { WorkContributionsView } from "./views/WorkContributionsView"
 import { PreferencesView } from "./views/PreferencesView"
 import { BackendSelector } from "./components/BackendSelector"
@@ -25,11 +26,12 @@ import type { Tab } from "./lib/router"
 import { Sidebar } from "./ui/Sidebar"
 import type { NavItem, SidebarActionItem } from "./ui/Sidebar"
 import { Button } from "./ui/Button"
-import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck, Trophy, HelpCircle } from "./ui/icons"
+import { Compass, FileChartColumn, Workflow, MessagesSquare, Archive, Settings2, Search, ChevronUp, ChevronDown, ClipboardList, ShieldCheck, Trophy, HelpCircle, BookOpen } from "./ui/icons"
 
 const NAV: NavItem<Tab>[] = [
   { id: "search", label: "自動找職缺", icon: Compass, href: pathForTab("search") },
   { id: "searches", label: "搜尋紀錄", icon: Search, href: pathForTab("searches") },
+  { id: "notionJobs", label: "Notion 職缺", icon: BookOpen, href: pathForTab("notionJobs") },
   { id: "history", label: "我的投遞包", icon: Archive, href: pathForTab("history") },
   { id: "pipeline", label: "投遞包工作台", icon: Workflow, href: pathForTab("pipeline") },
   { id: "interview", label: "面試模擬", icon: MessagesSquare, href: pathForTab("interview") },
@@ -411,6 +413,9 @@ function DesktopApp() {
           </div>
           <div key={`searches-${privacyVersion}`} className={tab === "searches" ? "" : "hidden"}>
             <SearchHistoryView active={tab === "searches"} onPick={pickJob} />
+          </div>
+          <div key={`notionJobs-${privacyVersion}`} className={tab === "notionJobs" ? "" : "hidden"}>
+            <NotionJobsView active={tab === "notionJobs"} onPick={pickJob} />
           </div>
           <div key={`resume-${privacyVersion}`} className={tab === "resume" ? "" : "hidden"}>
             <ResumeHealthView onProfile={activateSessionProfile} />

@@ -253,3 +253,30 @@ export interface Contribution {
   issue_url: string;
   story: ContributionStory | null;
 }
+
+export interface NotionJob {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  notion_url: string;
+  title: string;
+  company: string;
+  opened_at: string;
+  location: string;
+  remote_policy: "Remote" | "Hybrid" | "On-site" | "Unknown" | string;
+  salary: string;
+  priority: "High" | "Medium" | "Low" | string;
+  application_status: string;
+  jd_url: string;
+  skill_match: number | null;
+  experience_match: number | null;
+  target_career_path: string[];
+  career_capital: string[];
+  transferable_experience: string;
+  experience_gap: string;
+  knowledge_gap: string;
+  career_increment: string;
+  jd_text: string;
+  company_summary: string;
+  company_brief?: CompanyBrief | null;
+}
