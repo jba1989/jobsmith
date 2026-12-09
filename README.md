@@ -54,7 +54,9 @@
 - **可解釋職缺配對**：以職稱、技能、年資規則排序，分開標示適配度與職缺資料完整度，並列出符合點、待確認缺口及市場技能雷達。
 - **跨職類但不假裝全知**：內建常見科技、商務、行政、零售、餐旅、物流、製造、營建、醫護、教育、法律與服務業職稱；辨識不準時由使用者直接修正，不把未知職業硬套成工程師。
 - **投遞工作包**：產出客製履歷、求職信、面試準備與公司研究。
-- **履歷健檢**：檢查 ATS 與內容完整度，標示深度健檢或備援健檢，並保留本機歷史紀錄。
+- **履歷健檢與紀錄**：檢查 ATS 與內容完整度，標示深度健檢或備援健檢，並保留本機歷史紀錄。
+- **匯入職缺（`/inbox`）**：支援從 Notion 或其他外部來源匯入職缺、追蹤來源、依開放日期篩選，並可一鍵送往投遞包工作台。
+- **工作貢獻與亮點（`/contributions`）**：整理個人工作成就與亮點故事，支援星等篩選與 MCP 匯入，供履歷與面試準備取用。
 
 ---
 
@@ -78,11 +80,11 @@
 - **[⬇ 下載 Jobsmith for macOS Apple Silicon](https://github.com/kevin333353/jobsmith/releases/latest/download/Jobsmith-macOS-arm64-unsigned.dmg)** — M1 / M2 / M3 / M4
 - **[⬇ 下載 Jobsmith for macOS Intel](https://github.com/kevin333353/jobsmith/releases/latest/download/Jobsmith-macOS-x64-unsigned.dmg)** — Intel Mac
 
-macOS 目前是 **unsigned** `.dmg`，尚未做 Apple Developer ID 簽章與 notarization。第一次開啟可能被 Gatekeeper 擋下，請打開 DMG 後將 `Jobsmith.app` 拖到 Applications，再右鍵 `Jobsmith.app` →「打開」，或到系統設定允許。
+macOS 目前是 **unsigned** `.dmg`，尚未做 Apple Developer ID 簽章與 notarization。第一次開啟可能被 Gatekeeper 擋下，請打開 DMG 後將 `Jobsmith.app` 拖到 Applications，再右鍵 `Jobsmith.app` →「打開」，或到系統設定允許。完整安裝、Gatekeeper 解除與本機資料位置請見 [macOS `.dmg` 安裝與使用說明](docs/MACOS_DMG_GUIDE.md)。
 
-macOS 版資料與 `.env` 會存在 `~/Library/Application Support/Jobsmith`。
+macOS 版資料（`app.sqlite`、`checkpoints.sqlite`）與 `.env` 會在首次啟動時自動建立於 `~/Library/Application Support/Jobsmith`（`.dmg` 本身不包含個人資料）。
 
-開發者可到 GitHub **Actions → Build unsigned macOS DMG** 手動重打 macOS 發佈檔；workflow 提供 `publish_release=true` 選項，可把 DMG 覆蓋到指定 release tag。
+開發者可到 GitHub **Actions → Build unsigned macOS DMG** 手動重打 macOS 發佈檔；workflow 提供 `publish_release=true` 選項，可把 DMG 覆蓋到指定 release tag。本機打包步驟亦載於 [macOS `.dmg` 安裝與使用說明](docs/MACOS_DMG_GUIDE.md)。
 
 ## 快速開始（從原始碼）
 
@@ -99,14 +101,15 @@ desktop.bat          # 以原生桌面視窗啟動（推薦）
 # run.bat            # 或網頁版 → http://localhost:8000
 ```
 
-| 模式           | 指令                                                          | 說明                                       |
-| -------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| **桌面 App**   | `desktop.bat`（或 `python desktop.py`）                       | 原生視窗；第一次會有後端選擇。             |
-| **網頁版**     | `run.bat`（或 `python -m uvicorn app.server:app --port 8000`） | 開 <http://localhost:8000>。               |
-| **CLI（單一 JD）** | `python -m app.cli data/demo_jobs/ai_engineer.txt`        | 無介面、單一 JD 跑一次。                   |
+| 模式               | 指令                                                          | 說明                                       |
+| ------------------ | ------------------------------------------------------------- | ------------------------------------------ |
+| **桌面 App**       | `desktop.bat`（或 `make desktop` / `python desktop.py`）      | 原生視窗；第一次會有後端選擇。             |
+| **網頁版**         | `run.bat`（或 `make start` / `python -m uvicorn app.server:app --port 8000`） | 開 <http://localhost:8000>。 |
+| **開發模式**       | `make dev`                                                    | 同時啟動後端 `--reload` 與 Vite dev server。 |
+| **CLI（單一 JD）** | `python -m app.cli data/demo_jobs/ai_engineer.txt`            | 無介面、單一 JD 跑一次。                   |
 
 自己打包 Windows `.exe`：`pip install pyinstaller && pyinstaller jobsmith.spec --noconfirm` → `dist/Jobsmith.exe`。
-macOS unsigned `.app` 請在 macOS 上先建置前端，再執行：`python -m PyInstaller jobsmith-macos.spec --noconfirm --clean` → `dist/Jobsmith.app`。
+macOS unsigned `.app` / `.dmg` 請見 [macOS `.dmg` 安裝與使用說明](docs/MACOS_DMG_GUIDE.md)（建置前端後執行 `python -m PyInstaller jobsmith-macos.spec --noconfirm --clean`，再以 `hdiutil` 封裝）。
 
 ## 目錄
 
@@ -132,11 +135,14 @@ macOS unsigned `.app` 請在 macOS 上先建置前端，再執行：`python -m P
 - **自動找職缺**：預設選用「免 AI」——貼上或上傳履歷 → 在真正搜尋前確認／修改目標職稱 → 本機規則辨識技能與年資 → 產生中英文職稱搜尋詞 → **並行**搜尋 104 / Yourator / LinkedIn / Cake → **分批串流**可解釋的適配排序。其他搜尋條件預設收合且全部可略過；需要時再展開縣市、完全遠端／部分遠端，或第二層的年資、薪資、指定公司與搜尋深度。遠端條件預設只接受網站明確標示，也可自行開啟 JD 文字推測。結果出現後，可直接在目前資料池依關鍵字、地點、來源、工作型態、適配度、年資與薪資即時縮小結果，不必重新搜尋或呼叫 AI。
 - **市場技能雷達**：從目前高度適配的職缺彙整常見技能，分開顯示履歷已具備與待補強項目；這是確定性統計，不呼叫 LLM，也不會把來源未標示的技能當成缺口。
 - **搜尋紀錄**：每次搜尋自動存整包，可回看、套用與目前結果相同的本地篩選、重新產生投遞包或刪除——不怕好職缺重找就不見。
-- **履歷健檢**：依台灣 ATS 慣例評分，給具體修改建議與改寫前後範例。
+- **匯入職缺（`/inbox`）**：支援從 Notion 或其他外部來源（透過 API 或 Jobsmith MCP Server）匯入職缺、追蹤來源與開放日期篩選，並支援 30 天公司資訊快取，可隨時挑選送進投遞包工作台。
+- **工作貢獻與亮點（`/contributions`）**：管理過往專案與工作成果，支援星等複選篩選、可調寬度的亮點抽屜（Story Drawer），以及透過 MCP 批次匯入與 CRUD。
+- **履歷健檢與健檢紀錄（`/resume`、`/resume-checks`）**：依台灣 ATS 慣例評分，給具體修改建議與改寫前後範例，並保存每次健檢結果供回顧。
 - **投遞包工作台**：預設「快速投遞」只做客製履歷，也可選「完整申請」「面試準備」或自行勾選文件；公司情報與 AI 品管皆為選配。搜尋結果會沿用已完成的職缺分析，AI 品管只提供一次修改建議、**不自動重寫**。整個流程在**背景**執行——離開或重新整理都不中斷，多個職缺還能平行跑；左側只顯示本次會執行的步驟，右側分頁瀏覽成品。
 - **我的投遞包**：每份產生的投遞包都會進這裡，並標示狀態（進行中 → 待審 → 已核可）。可**核可、刪除**、重新開到工作台、用它開模擬面試，並匯出 **Word（.docx）**（PDF 透過瀏覽器列印）。
 - **模擬面試**：依 JD 與你的履歷出題，逐題即時回饋與評分。可從任一份投遞包或貼 JD 開始；**每個職缺各自一個對話分頁**，可同時跑多場、互不覆蓋。
-- **個人化**：跨 session 記住最近履歷（免重傳）與偏好（目標職稱／語氣／想強調技能），並套用到產出。
+- **個人化與頁面導覽**：跨 session 記住最近履歷（免重傳）與偏好（目標職稱／語氣／想強調技能），側邊欄分頁與瀏覽器 URL 同步，各頁面並附有可調寬度的操作與 AI 邏輯導覽抽屜。
+- **Jobsmith MCP Server（`app/mcp_server.py`）**：提供標準 MCP 工具，讓外部 AI 助手可直接讀寫你的個人記憶、搜尋紀錄、投遞包、工作貢獻與匯入職缺。
 
 ## LLM 後端
 
@@ -146,6 +152,7 @@ macOS unsigned `.app` 請在 macOS 上先建置前端，再執行：`python -m P
 | ------------ | --------------------------------- | ------------------------------------------------------------------------------------- |
 | `claude_cli` | Claude Code 訂閱                  | **預設。** 免 API key；會移除 `ANTHROPIC_*` 環境變數。模型可自選（預設自動分層）。     |
 | `codex_cli`  | Codex 訂閱                        | 免 API key。模型可自選；預設沿用你的 Codex 設定。                                      |
+| `agy_cli`    | Antigravity CLI                   | 免 API key。透過本機 `agy` CLI 呼叫（亦可用 `make agy` 快速啟動）。                    |
 | `ollama`     | 本機模型                          | 預設支援 Ollama；也可切到 llama.cpp server 或自訂本機 OpenAI-compatible endpoint。可重新偵測本機模型並以下拉選擇；品質與速度取決於本機硬體與模型。 |
 | `openai`     | BYOK——任何 OpenAI 相容端點        | `base_url` + `api_key` + `model`。可接 OpenAI、DeepSeek、Gemini、Groq、OpenRouter、Ollama、LM Studio、vLLM…  |
 
@@ -207,9 +214,10 @@ app/
   store/      # 應用層 SQLite：歷史、記憶、搜尋紀錄
   intake/     # 履歷／JD 解析與抓取
   export/     # Word（.docx）匯出
-  graph.py    # LangGraph StateGraph（代理 + 人工核可）
-  server.py   # FastAPI + SSE 端點
-  llm.py      # 可切換 LLM 後端
+  graph.py      # LangGraph StateGraph（代理 + 人工核可）
+  server.py     # FastAPI + SSE 端點
+  mcp_server.py # Jobsmith MCP Server（記憶／投遞包／工作貢獻／匯入職缺工具）
+  llm.py        # 可切換 LLM 後端
 frontend/     # Vite + React + TS + Tailwind 前端
 tests/        # pytest 測試
 desktop.py    # 原生視窗啟動器      jobsmith.spec / jobsmith-macos.spec  # PyInstaller 打包

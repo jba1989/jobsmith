@@ -53,7 +53,9 @@ The preview currently runs on free test infrastructure. A cold first visit can t
 - **[Mobile Web entry](https://jobsmith-web.onrender.com)**: the public mode provides deterministic resume recognition, job search, local result filtering, and links to original postings without an AI account.
 - **Ranked results**: stream search results, score fit, and open the right jobs for an application package.
 - **Package workbench**: generate tailored resume bullets, cover letters, interview prep, and company research.
-- **Resume health check**: audit ATS fit, show deep-check or fallback status, and keep local report history.
+- **Resume health check & history**: audit ATS fit, show deep-check or fallback status, and keep local report history.
+- **Job inbox (`/inbox`)**: import job listings from Notion or other external sources with source tracking, opened-date filtering, and one-click send to the workbench.
+- **Work contributions (`/contributions`)**: manage achievements and highlight stories with star-rating filters and MCP import for reuse across resumes and interview prep.
 
 ---
 
@@ -77,11 +79,11 @@ The preview currently runs on free test infrastructure. A cold first visit can t
 - **[⬇ Download Jobsmith for macOS Apple Silicon](https://github.com/kevin333353/jobsmith/releases/latest/download/Jobsmith-macOS-arm64-unsigned.dmg)** — M1 / M2 / M3 / M4
 - **[⬇ Download Jobsmith for macOS Intel](https://github.com/kevin333353/jobsmith/releases/latest/download/Jobsmith-macOS-x64-unsigned.dmg)** — Intel Macs
 
-The macOS build is an **unsigned** `.dmg`. It is not signed with an Apple Developer ID and is not notarized, so first launch may trigger Gatekeeper. Open the DMG, drag `Jobsmith.app` to Applications, then use right-click → **Open**, or allow the app in System Settings.
+The macOS build is an **unsigned** `.dmg`. It is not signed with an Apple Developer ID and is not notarized, so first launch may trigger Gatekeeper. Open the DMG, drag `Jobsmith.app` to Applications, then use right-click → **Open**, or allow the app in System Settings. See [macOS `.dmg` Installation & Usage Guide](docs/MACOS_DMG_GUIDE.md) for full details.
 
-The macOS app stores data and `.env` in `~/Library/Application Support/Jobsmith`.
+The macOS app automatically initializes and stores data (`app.sqlite`, `checkpoints.sqlite`) and `.env` in `~/Library/Application Support/Jobsmith` (the `.dmg` itself contains no personal data).
 
-Maintainers can run **Actions → Build unsigned macOS DMG** manually; the workflow has a `publish_release=true` option that replaces the DMG files on a chosen release tag.
+Maintainers can run **Actions → Build unsigned macOS DMG** manually; the workflow has a `publish_release=true` option that replaces the DMG files on a chosen release tag. Local DMG build steps are also documented in [macOS `.dmg` Installation & Usage Guide](docs/MACOS_DMG_GUIDE.md).
 
 ## Quick Start (from source)
 
@@ -100,12 +102,13 @@ desktop.bat          # launch as a native desktop window (recommended)
 
 | Mode             | Command                                                        | Notes                                                              |
 | ---------------- | ------------------------------------------------------------- | ----------------------------------------------------------------- |
-| **Desktop app**  | `desktop.bat` (or `python desktop.py`)                        | Native window; first run shows a backend picker.                   |
-| **Web**          | `run.bat` (or `python -m uvicorn app.server:app --port 8000`) | Open <http://localhost:8000>.                                     |
+| **Desktop app**  | `desktop.bat` (or `make desktop` / `python desktop.py`)       | Native window; first run shows a backend picker.                   |
+| **Web**          | `run.bat` (or `make start` / `python -m uvicorn app.server:app --port 8000`) | Open <http://localhost:8000>.                        |
+| **Dev mode**     | `make dev`                                                    | Runs backend `--reload` and Vite dev server together.              |
 | **CLI (one JD)** | `python -m app.cli data/demo_jobs/ai_engineer.txt`           | Headless single-JD run.                                            |
 
 To build your own Windows `.exe`: `pip install pyinstaller && pyinstaller jobsmith.spec --noconfirm` → `dist/Jobsmith.exe`.
-To build the unsigned macOS `.app`, build the frontend on macOS and run: `python -m PyInstaller jobsmith-macos.spec --noconfirm --clean` → `dist/Jobsmith.app`.
+To build the unsigned macOS `.app` / `.dmg`, see [macOS `.dmg` Installation & Usage Guide](docs/MACOS_DMG_GUIDE.md) (build the frontend, run `python -m PyInstaller jobsmith-macos.spec --noconfirm --clean`, and package with `hdiutil`).
 
 ## Table of Contents
 
@@ -131,11 +134,14 @@ To build the unsigned macOS `.app`, build the frontend on macOS and run: `python
 - **Auto job search** — the default **no-AI mode** recognizes roles, skills, and experience locally, then lets you confirm or edit up to three target roles before searching 104 / Yourator / LinkedIn / Cake **in parallel**. Optional scope controls cover region, confirmed/inferred remote or hybrid work, experience, salary, named companies, and source depth. Once results arrive, refine the current pool instantly without another source or AI call.
 - **Market skills radar** — summarizes recurring skills in the current relevant job pool, separating evidence already found in the resume from common gaps without treating missing job-source fields as candidate weaknesses.
 - **Search history** — every desktop search is auto-saved; revisit it, apply the same local refinements, regenerate a package, or delete it.
-- **Résumé health check** — scores against Taiwan ATS conventions with concrete fixes and before/after rewrites.
+- **Job inbox (`/inbox`)** — import jobs from Notion or other external sources (via API or Jobsmith MCP Server) with source tracking, opened-date filtering, and a 30-day company info cache, then send selected jobs to the workbench.
+- **Work contributions (`/contributions`)** — track projects and achievements with multi-select star-rating filters, a resizable highlight story drawer, and MCP CRUD/import tools.
+- **Résumé health check & history (`/resume`, `/resume-checks`)** — scores against Taiwan ATS conventions with concrete fixes and before/after rewrites, keeping a local history of past checks.
 - **Application-package workbench** — generation is progressive and artifact-on-demand: the default quick path produces a tailored resume, while a short letter, company research, interview kit, and one-pass AI review are explicit options. Existing job-search analysis is reused, automatic rewrite loops are removed, and each selected artifact is saved as soon as it is ready.
 - **My packages (library)** — every generated package lands here with a status (in-progress → pending review → approved). **Review, approve, or delete** each, re-open one to the workbench, launch a mock interview from it, and export to **Word (.docx)** (PDF via the browser's print dialog).
 - **Mock interview** — generates questions from the JD and your résumé, with per-answer feedback and scores. Start from any saved package or a pasted JD; **each job gets its own conversation tab**, so you can run several mock interviews side by side without overwriting.
-- **Personalization** — remembers your most recent résumé (no re-upload) and preferences (target titles, tone, skills to emphasize) across sessions, and applies them to outputs.
+- **Personalization & page guide** — remembers your most recent résumé (no re-upload) and preferences (target titles, tone, skills to emphasize) across sessions, syncs sidebar tabs with SPA URLs, and includes a resizable page-guide drawer explaining workflow and AI logic.
+- **Jobsmith MCP Server (`app/mcp_server.py`)** — exposes MCP tools so external AI assistants can read/write profile memory, searches, packages, work contributions, and inbox jobs.
 
 ## LLM Backends
 
@@ -145,6 +151,7 @@ Pick your AI engine from the **top-right control panel** — a **local CLI subsc
 | ------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `claude_cli` | Claude Code subscription               | **Default.** No API key; strips `ANTHROPIC_*` env. Model selectable (auto-tiered by default).            |
 | `codex_cli`  | Codex subscription                     | No API key. Model selectable; defaults to your Codex config.                                             |
+| `agy_cli`    | Antigravity CLI                        | No API key. Calls the local `agy` CLI (also available via `make agy`).                                  |
 | `ollama`     | Local model                            | Defaults to Ollama; can be switched to llama.cpp server or a custom local OpenAI-compatible endpoint. Detects local models for dropdown selection; quality and speed depend on your hardware and model. |
 | `openai`     | BYOK — any OpenAI-compatible endpoint  | `base_url` + `api_key` + `model`. Works with OpenAI, DeepSeek, Gemini, Groq, OpenRouter, Ollama, LM Studio, vLLM… |
 
@@ -215,9 +222,10 @@ app/
   store/      # app-level SQLite: history, memory, searches
   intake/     # résumé/JD parsing and fetching
   export/     # Word (.docx) export
-  graph.py    # LangGraph StateGraph (agents + human gate)
-  server.py   # FastAPI + SSE endpoints
-  llm.py      # pluggable LLM backend resolution
+  graph.py      # LangGraph StateGraph (agents + human gate)
+  server.py     # FastAPI + SSE endpoints
+  mcp_server.py # Jobsmith MCP Server (memory, packages, contributions, inbox tools)
+  llm.py        # pluggable LLM backend resolution
 frontend/     # Vite + React + TS + Tailwind SPA
 tests/        # pytest suite
 desktop.py    # native-window launcher    jobsmith.spec / jobsmith-macos.spec  # PyInstaller build
