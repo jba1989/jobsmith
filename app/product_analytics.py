@@ -206,6 +206,8 @@ def resume_input_bucket(
         return "profile"
     if filename:
         suffix = Path(filename).suffix.casefold().lstrip(".")
+        if suffix in {"md", "markdown"}:
+            return "md"
         return suffix if suffix in {"pdf", "docx", "txt"} else "unknown"
     return "text" if has_text else "unknown"
 

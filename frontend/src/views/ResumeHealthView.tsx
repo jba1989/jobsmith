@@ -3,13 +3,14 @@ import type { ChangeEvent } from "react"
 import type { ResumeAssessment, UserProfile, SSEEvent } from "../types"
 import { readSSE } from "../sse"
 import { newTaskId, stopTask } from "../lib/taskControl"
+import { fetchResumeFromUrl } from "../lib/resumeFetch"
 import { SAMPLE_RESUME } from "../sampleResume"
 import { Dashboard } from "../components/Dashboard"
 import { Card } from "../ui/Card"
 import { Button } from "../ui/Button"
 import { Skeleton } from "../ui/Skeleton"
 import { EmptyState } from "../ui/EmptyState"
-import { Gauge, Upload, Loader2, Timer, ListChecks, XCircle } from "../ui/icons"
+import { Gauge, Upload, Loader2, Timer, ListChecks, XCircle, LinkIcon } from "../ui/icons"
 
 const RESUME_HEALTH_WAIT_HINT = "深度健檢通常需要 30 秒到 2 分鐘，長履歷、PDF 格式或 CLI 模型可能更久。"
 const DEEP_SAMPLE: ResumeAssessment = {
@@ -66,6 +67,9 @@ export function ResumeHealthView(
   const [assessment, setAssessment] = useState<ResumeAssessment | null>(null)
   const [error, setError] = useState("")
   const [showSample, setShowSample] = useState(false)
+  const [resumeUrl, setResumeUrl] = useState("")
+  const [urlBusy, setUrlBusy] = useState(false)
+  const [urlHint, setUrlHint] = useState("")
   const abortRef = useRef<AbortController | null>(null)
   const taskIdRef = useRef("")
   const stoppingRef = useRef(false)
@@ -127,6 +131,26 @@ export function ResumeHealthView(
     }
   }
 
+  async function onFetchUrl() {
+    const trimmed = resumeUrl.trim()
+    if (!trimmed) {
+      setError("請先貼上 Cake 或 LinkedIn 履歷連結")
+      return
+    }
+    setUrlBusy(true)
+    setError("")
+    setUrlHint("")
+    try {
+      const res = await fetchResumeFromUrl(trimmed)
+      setText(res.text)
+      setUrlHint(res.source === "cake" ? "已從 Cake 讀取履歷內容，可直接開始健檢" : "已從 LinkedIn 讀取履歷內容，可直接開始健檢")
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "無法讀取履歷連結")
+    } finally {
+      setUrlBusy(false)
+    }
+  }
+
   function onSubmitText() {
     if (!text.trim()) { setError("請先貼上或載入履歷文字"); return }
     const form = new FormData()
@@ -146,6 +170,24 @@ export function ResumeHealthView(
   return (
     <div>
       <Card className="p-5 mb-6">
+        <div className="mb-3 flex flex-wrap gap-2 items-center">
+          <div className="relative flex-1 min-w-[240px]">
+            <LinkIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="url"
+              className="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-200"
+              placeholder="貼上 Cake（cake.me/me/...）或 LinkedIn（linkedin.com/in/...）履歷網址"
+              value={resumeUrl}
+              onChange={(e) => setResumeUrl(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void onFetchUrl() } }}
+              disabled={busy || urlBusy}
+            />
+          </div>
+          <Button variant="secondary" onClick={() => void onFetchUrl()} loading={urlBusy} disabled={busy} icon={LinkIcon}>
+            從連結讀取
+          </Button>
+        </div>
+        {urlHint && <p className="text-xs text-emerald-700 mb-2">{urlHint}</p>}
         <textarea
           className="w-full border border-slate-300 rounded-lg p-3 text-sm h-40 focus:outline-none focus:ring-2 focus:ring-brand-200"
           placeholder="貼上履歷文字…"
@@ -159,9 +201,9 @@ export function ResumeHealthView(
           <Button variant="secondary" onClick={() => setShowSample((v) => !v)} disabled={busy}>
             {showSample ? "隱藏深度範例" : "查看深度健檢範例"}
           </Button>
-          <label className={`inline-flex items-center gap-2 px-4 py-2 text-sm rounded-lg font-medium border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition cursor-pointer focus-within:ring-2 focus-within:ring-brand-300 ${busy ? "opacity-50 pointer-events-none" : ""}`}>
-            <Upload className="w-4 h-4" />上傳檔案（PDF/DOCX/TXT）
-            <input type="file" accept=".pdf,.docx,.txt" className="sr-only" onChange={onFile} disabled={busy} />
+          <label className={`inline-flex items-center gap-2 px-4 py-2 text-sm rounded-lg font-medium border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition cursor-pointer focus-within:ring-2 focus-within:ring-brand-300 ${busy || urlBusy ? "opacity-50 pointer-events-none" : ""}`}>
+            <Upload className="w-4 h-4" />上傳檔案（PDF/DOCX/MD/TXT）
+            <input type="file" accept=".pdf,.docx,.txt,.md,.markdown" className="sr-only" onChange={onFile} disabled={busy || urlBusy} />
           </label>
           {busy && (
             <span className="text-sm text-slate-500 inline-flex items-center gap-1.5">

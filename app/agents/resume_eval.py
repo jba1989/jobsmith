@@ -34,7 +34,10 @@ _EDUCATION_MARKERS = (
     "university", "college", "bachelor", "master", "phd", "degree",
     "大學", "學院", "學士", "碩士", "博士", "學歷",
 )
-_CONTACT_OR_URL_RE = re.compile(r"(@|https?://|www\.|linkedin|github|09\d{2})", re.IGNORECASE)
+_CONTACT_OR_URL_RE = re.compile(
+    r"(@|https?://|www\.|linkedin|github|gitlab|medium|blog|cakeresume|cake\.me|twitter|youtube|notion|09\d{2})",
+    re.IGNORECASE,
+)
 _CJK_NAME_RE = re.compile(r"^[\u3400-\u9fff]{2,4}$")
 _COMMON_CJK_SURNAMES = set(
     "王李張陳劉楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾蕭田董潘袁蔡蔣余于杜葉程魏蘇呂丁任沈姚盧姜崔鍾譚陸汪范金石廖賈夏韋付方白鄒孟熊秦邱江尹薛閻段雷侯龍史陶黎賀顧毛郝龔邵萬錢嚴覃武戴莫孔向湯"
@@ -49,7 +52,7 @@ _NAME_BAD_FRAGMENTS = (
 
 
 def _resume_lines(resume_text: str) -> list[str]:
-    return [line.strip(" \t•*-|") for line in (resume_text or "").splitlines() if line.strip()]
+    return [line.strip(" \t•*-|#") for line in (resume_text or "").splitlines() if line.strip()]
 
 
 def _looks_like_name(line: str) -> bool:
@@ -84,8 +87,13 @@ def _name_score(line: str, index: int) -> int:
             score += 80
         if 2 <= len(clean) <= 3:
             score += 15
-    elif re.fullmatch(r"[A-Za-z][A-Za-z'.-]+(?:\s+[A-Za-z][A-Za-z'.-]+){0,3}", clean):
+    elif re.fullmatch(r"[A-Za-z][A-Za-z'.-]+(?:\s+[A-Za-z][A-Za-z'.-]+){1,3}", clean):
         score += 50
+    elif re.fullmatch(
+        r"[A-Za-z][A-Za-z'.-]+(?:\s+[A-Za-z][A-Za-z'.-]+){0,3}\s*[（(][\u3400-\u9fff]{2,4}[)）]",
+        clean,
+    ):
+        score += 80
     return score
 
 

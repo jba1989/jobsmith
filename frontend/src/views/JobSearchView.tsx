@@ -11,6 +11,7 @@ import type {
 import { readSSE } from "../sse"
 import { SAMPLE_RESUME } from "../sampleResume"
 import { resolveJd } from "../lib/resolveJd"
+import { fetchResumeFromUrl } from "../lib/resumeFetch"
 import { newTaskId, stopTask } from "../lib/taskControl"
 import { profileDisplayName, profileSummary } from "../lib/profiles"
 import {
@@ -60,6 +61,7 @@ import {
   FileText,
   Laptop,
   Layers,
+  LinkIcon,
   Loader2,
   MapPin,
   Search,
@@ -158,6 +160,11 @@ export function JobSearchView(
   const [companyInput, setCompanyInput] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const [resumeTextOpen, setResumeTextOpen] = useState(false)
+  const [resumeUrlOpen, setResumeUrlOpen] = useState(false)
+  const [resumeUrlInput, setResumeUrlInput] = useState("")
+  const [resumeUrlBusy, setResumeUrlBusy] = useState(false)
+  const [resumeUrlError, setResumeUrlError] = useState("")
+  const [resumeSourceLabel, setResumeSourceLabel] = useState("")
   const [scopeOpen, setScopeOpen] = useState(false)
   const [searchedCompanies, setSearchedCompanies] = useState<string[]>([])
   const [pages, setPages] = useState(2)  // 每個來源抓幾頁（越多越全、但越慢）
@@ -364,7 +371,31 @@ export function JobSearchView(
   }
   function changeResumeText(next: string) {
     if (!text.trim() || !next.trim()) resetResumeRecognition()
+    setResumeSourceLabel("")
+    setResumeUrlError("")
     setText(next)
+  }
+  async function importResumeFromUrl() {
+    const trimmed = resumeUrlInput.trim()
+    if (!trimmed) {
+      setResumeUrlError("請先貼上 Cake 或 LinkedIn 履歷連結")
+      return
+    }
+    setResumeUrlBusy(true)
+    setResumeUrlError("")
+    setError("")
+    try {
+      const res = await fetchResumeFromUrl(trimmed)
+      resetResumeRecognition()
+      setFile(null)
+      setText(res.text)
+      setResumeSourceLabel(res.source === "cake" ? "已從 Cake 讀取" : "已從 LinkedIn 讀取")
+      setResumeTextOpen(true)
+    } catch (e) {
+      setResumeUrlError(e instanceof Error ? e.message : "無法讀取履歷連結")
+    } finally {
+      setResumeUrlBusy(false)
+    }
   }
   function loadSampleResume() {
     resetResumeRecognition()
@@ -671,7 +702,7 @@ export function JobSearchView(
               </span>
             ) : text.trim() ? (
               <span className="rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700">
-                已貼上履歷文字
+                {resumeSourceLabel || "已貼上履歷文字"}
               </span>
             ) : activeProfile ? (
               <span className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700">
@@ -683,15 +714,25 @@ export function JobSearchView(
             )}
           </div>
           <div className="mt-2.5 flex flex-wrap gap-2">
-            <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 focus-within:ring-2 focus-within:ring-brand-300 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+            <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 focus-within:ring-2 focus-within:ring-brand-300 ${busy || resumeUrlBusy ? "pointer-events-none opacity-50" : ""}`}>
               <Upload className="h-3.5 w-3.5" />
-              {file ? "更換檔案" : "上傳 PDF / DOCX"}
-              <input type="file" accept=".pdf,.docx,.txt" className="sr-only" onChange={onFile} disabled={busy} />
+              {file ? "更換檔案" : "上傳 PDF / DOCX / MD"}
+              <input type="file" accept=".pdf,.docx,.txt,.md,.markdown" className="sr-only" onChange={onFile} disabled={busy || resumeUrlBusy} />
             </label>
             <button
               type="button"
+              onClick={() => { setResumeUrlOpen((open) => !open); setResumeUrlError("") }}
+              disabled={busy || resumeUrlBusy || !!file}
+              aria-expanded={resumeUrlOpen}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:opacity-50"
+            >
+              <LinkIcon className="h-3.5 w-3.5" />
+              {resumeUrlOpen ? "收起連結" : "Cake / LinkedIn 連結"}
+            </button>
+            <button
+              type="button"
               onClick={() => setResumeTextOpen((open) => !open)}
-              disabled={busy || !!file}
+              disabled={busy || resumeUrlBusy || !!file}
               aria-expanded={resumeTextOpen}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:opacity-50"
             >
@@ -700,12 +741,40 @@ export function JobSearchView(
             <button
               type="button"
               onClick={loadSampleResume}
-              disabled={busy}
+              disabled={busy || resumeUrlBusy}
               className="px-1.5 py-1.5 text-xs text-slate-500 hover:text-brand-600 disabled:opacity-50"
             >
               載入合成範例
             </button>
           </div>
+          {resumeUrlOpen && !file && (
+            <div className="mt-2.5 space-y-1.5">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-200"
+                  placeholder="貼上 Cake（cake.me/me/...）或 LinkedIn（linkedin.com/in/...）履歷網址"
+                  value={resumeUrlInput}
+                  onChange={(event) => { setResumeUrlInput(event.target.value); setResumeUrlError("") }}
+                  onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void importResumeFromUrl() } }}
+                  disabled={busy || resumeUrlBusy}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void importResumeFromUrl()}
+                  loading={resumeUrlBusy}
+                  disabled={busy}
+                >
+                  讀取履歷
+                </Button>
+              </div>
+              {resumeUrlError && (
+                <p className="text-xs leading-relaxed text-rose-600">{resumeUrlError}</p>
+              )}
+            </div>
+          )}
           {resumeTextOpen && !file && (
             <textarea
               className="mt-2.5 h-28 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand-200"
@@ -721,7 +790,7 @@ export function JobSearchView(
           )}
           {publicWeb && (
             <p className="mt-2 text-[11px] leading-4 text-slate-500">
-              支援 PDF、DOCX、TXT（上限 5 MB）。伺服器只在這次請求解析內容，
+              支援 PDF、DOCX、Markdown、TXT（上限 5 MB）。伺服器只在這次請求解析內容，
               不建立履歷紀錄；離開後若要重新搜尋，需再次選擇檔案。
             </p>
           )}

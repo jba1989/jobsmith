@@ -897,7 +897,7 @@ def test_public_resume_preview_rejects_unknown_file_type(monkeypatch):
     )
 
     assert response.status_code == 400
-    assert "只支援 PDF、DOCX 或 TXT" in response.json()["error"]
+    assert "只支援 PDF、DOCX、TXT 或 Markdown" in response.json()["error"]
 
 
 def test_resume_preview_rejects_excessive_text():

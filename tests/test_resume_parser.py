@@ -57,3 +57,42 @@ def test_extract_text_preserves_whitespace():
     # 清控制字元時不可誤殺常見空白（換行/Tab），否則履歷排版全毀。
     text = rp.extract_text("第一行\n第二行\t縮排".encode("utf-8"), "resume.txt")
     assert "\n" in text and "\t" in text
+
+
+def test_extract_text_markdown():
+    md = (
+        "---\ntitle: resume\n---\n"
+        "# 王小明\n"
+        "**資深 Python 後端工程師**\n"
+        "- [GitHub](https://github.com/example)\n"
+        "- 5 年 FastAPI 與 Docker 開發經驗\n"
+    ).encode("utf-8")
+    text = rp.extract_text(md, "resume.md")
+    assert "title: resume" not in text
+    assert "# " not in text
+    assert "**" not in text
+    assert "王小明" in text
+    assert "GitHub" in text
+    assert "https://github.com/example" not in text
+
+
+def test_structure_profile_local_handles_markdown_headings():
+    from app.agents.resume_eval import structure_profile_local
+
+    md_text = "# 王小明\n## Python 後端工程師\n- 5 年 FastAPI、PostgreSQL、Docker 經驗"
+    profile = structure_profile_local(md_text)
+    assert profile.name == "王小明"
+    assert "Python" in profile.skills
+
+
+def test_structure_profile_local_prefers_bilingual_name_over_social_links():
+    from app.agents.resume_eval import structure_profile_local
+
+    text = (
+        "CL Hsieh (謝忠霖)\n"
+        "Senior Full-Stack Engineer | AI & Automation\n"
+        "GitHub\n|\nMedium\n|\nBlog\n|\nLinkedIn\n"
+        "10 years of experience in Python and TypeScript."
+    )
+    profile = structure_profile_local(text)
+    assert profile.name == "CL Hsieh (謝忠霖)"

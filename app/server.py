@@ -116,8 +116,9 @@ if (_FRONTEND_DIST / "assets").is_dir():
 _ERROR_LOG = _ROOT / "data" / "error.log"
 _MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024
 _MAX_RESUME_TEXT_CHARS = 100_000
-_PUBLIC_RESUME_EXTENSIONS = frozenset({".pdf", ".docx", ".txt"})
+_PUBLIC_RESUME_EXTENSIONS = frozenset({".pdf", ".docx", ".txt", ".md", ".markdown"})
 _PUBLIC_PREVIEW_SLOTS = threading.BoundedSemaphore(public_preview_concurrency())
+_RESUME_FETCH_SEM = threading.BoundedSemaphore(2)
 _PUBLIC_SEARCH_GATE = PublicSearchGate(
     public_search_concurrency(),
     public_search_queue_capacity(),
@@ -240,12 +241,26 @@ def _read_resume_upload(file: UploadFile) -> bytes:
     return data
 
 
-def _resume_text_from_request(file: UploadFile | None, resume_text: str) -> tuple[str, str | None]:
+def _resume_text_from_request(
+    file: UploadFile | None,
+    resume_text: str,
+    resume_url: str = "",
+) -> tuple[str, str | None]:
     if file is None:
-        text = resume_text
+        if (resume_text or "").strip():
+            text = resume_text
+        elif (resume_url or "").strip():
+            from app.intake.resume_fetch import ResumeFetchError, fetch_resume_from_url
+
+            try:
+                text = fetch_resume_from_url(resume_url).text
+            except ResumeFetchError as exc:
+                return "", str(exc)
+        else:
+            text = ""
     else:
         if PUBLIC_WEB and Path(file.filename or "").suffix.casefold() not in _PUBLIC_RESUME_EXTENSIONS:
-            return "", "公開測試版只支援 PDF、DOCX 或 TXT 履歷"
+            return "", "公開測試版只支援 PDF、DOCX、TXT 或 Markdown 履歷"
         try:
             data = _read_resume_upload(file)
             text = extract_text(data, file.filename or "resume.txt")
@@ -273,18 +288,59 @@ def _profile_from_json(raw: str) -> tuple[Profile | None, str | None]:
         return None, f"已儲存 Profile 格式無法讀取：{_err_detail(exc)}"
 
 
+class ResumeFetchBody(BaseModel):
+    url: str
+
+
+@app.post("/api/resume/fetch")
+def resume_fetch_endpoint(body: ResumeFetchBody):
+    """從 Cake 或 LinkedIn 公開履歷連結讀取過往經歷並轉成履歷文字。"""
+    from app.intake.resume_fetch import ResumeFetchError, fetch_resume_from_url
+
+    url = (body.url or "").strip()
+    acquired = _RESUME_FETCH_SEM.acquire(blocking=False)
+    if not acquired:
+        return JSONResponse(
+            {"error": "目前同時讀取過多履歷連結，請稍候再試。"},
+            status_code=429,
+            headers={"Retry-After": "2"},
+        )
+    try:
+        res = fetch_resume_from_url(url)
+        return {
+            "source": res.source,
+            "url": res.url,
+            "text": res.text,
+            "candidate_name": res.candidate_name,
+            "headline": res.headline,
+        }
+    except ResumeFetchError as exc:
+        status = 429 if exc.rate_limited else 422
+        return JSONResponse(
+            {
+                "error": str(exc),
+                "rate_limited": exc.rate_limited,
+                "auth_required": exc.auth_required,
+            },
+            status_code=status,
+        )
+    finally:
+        _RESUME_FETCH_SEM.release()
+
+
 @app.post("/api/resume/preview")
 def resume_preview(
     request: Request,
     file: UploadFile | None = File(default=None),
     resume_text: str = Form(default=""),
+    resume_url: str = Form(default=""),
 ):
     """Locally extract a compact profile so target roles can be reviewed before searching."""
     started_at = time.monotonic()
     analytics_session, analytics_device = _analytics_request_context(request)
     analytics_input = resume_input_bucket(
         file.filename if file else None,
-        has_text=bool(resume_text.strip()),
+        has_text=bool(resume_text.strip() or resume_url.strip()),
     )
     preview_succeeded = False
     preview_role_count = 0
@@ -309,7 +365,7 @@ def resume_preview(
                 headers={"Retry-After": "2"},
             )
     try:
-        text, text_error = _resume_text_from_request(file, resume_text)
+        text, text_error = _resume_text_from_request(file, resume_text, resume_url)
         if text_error:
             failure_category = preview_failure_category(text_error)
             return JSONResponse({"error": text_error}, status_code=400)
@@ -547,10 +603,15 @@ class RunBody(BaseModel):
 def resume_evaluate(
     file: UploadFile | None = File(default=None),
     resume_text: str = Form(default=""),
+    resume_url: str = Form(default=""),
     task_id: str = Form(default=""),
 ):
-    resume_label = file.filename if file and file.filename else ("貼上文字" if resume_text.strip() else "")
-    text, text_error = _resume_text_from_request(file, resume_text)
+    resume_label = (
+        file.filename
+        if file and file.filename
+        else ("貼上文字" if resume_text.strip() else ("履歷連結" if resume_url.strip() else ""))
+    )
+    text, text_error = _resume_text_from_request(file, resume_text, resume_url)
     token = _task_from_id(task_id)
 
     def gen():
@@ -705,6 +766,7 @@ def jobs_auto(
     request: Request,
     file: UploadFile | None = File(default=None),
     resume_text: str = Form(default=""),
+    resume_url: str = Form(default=""),
     profile_json: str = Form(default=""),
     target_roles: str = Form(default=""),
     search_mode: Literal["local", "ai"] = Form(default="ai"),
@@ -766,7 +828,7 @@ def jobs_auto(
     analytics_session, analytics_device = _analytics_request_context(request)
     analytics_input = resume_input_bucket(
         file.filename if file else None,
-        has_text=bool(resume_text.strip()),
+        has_text=bool(resume_text.strip() or resume_url.strip()),
         has_profile=bool(profile_json.strip()),
     )
 
@@ -858,7 +920,7 @@ def jobs_auto(
             token.check()
             # Delay parsing until a public search slot is available, so a burst of
             # PDF/DOCX uploads cannot bypass the capacity gate.
-            text, text_error = _resume_text_from_request(file, resume_text)
+            text, text_error = _resume_text_from_request(file, resume_text, resume_url)
             posted_profile, profile_error = (
                 (None, None)
                 if text.strip()

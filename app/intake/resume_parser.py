@@ -1,4 +1,4 @@
-"""履歷檔案攝取：PDF / DOCX / 純文字 → 純文字。"""
+"""履歷檔案攝取：PDF / DOCX / Markdown / 純文字 → 純文字。"""
 from __future__ import annotations
 
 import re
@@ -9,6 +9,12 @@ from zipfile import BadZipFile, ZipFile
 # \x00 之後被當成 CLI 參數丟進 subprocess 會直接 ValueError("embedded null byte")，
 # 其餘 C0/C1 控制字元也只是 LLM 雜訊。保留常見空白（\t \n \r），其餘一律移除。
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_MD_FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*\n", re.S)
+_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]+\)")
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_MD_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+", re.M)
+_MD_BLOCKQUOTE = re.compile(r"^\s{0,3}>\s?", re.M)
+_MD_DECORATION = re.compile(r"(\*\*|__|~~|`)")
 MAX_PDF_PAGES = 20
 MAX_DOCX_ENTRIES = 500
 MAX_DOCX_EXPANDED_BYTES = 25 * 1024 * 1024
@@ -26,9 +32,22 @@ def extract_text(data: bytes, filename: str) -> str:
         raw = _extract_pdf(data)
     elif name.endswith(".docx"):
         raw = _extract_docx(data)
+    elif name.endswith((".md", ".markdown")):
+        raw = _extract_markdown(data)
     else:
         raw = data.decode("utf-8", errors="ignore")
     return _clean(raw)
+
+
+def _extract_markdown(data: bytes) -> str:
+    text = data.decode("utf-8", errors="ignore")
+    text = _MD_FRONTMATTER.sub("", text, count=1)
+    text = _MD_IMAGE.sub(lambda m: m.group(1), text)
+    text = _MD_LINK.sub(lambda m: m.group(1), text)
+    text = _MD_HEADING.sub("", text)
+    text = _MD_BLOCKQUOTE.sub("", text)
+    text = _MD_DECORATION.sub("", text)
+    return text.strip()
 
 
 def _extract_pdf(data: bytes) -> str:
