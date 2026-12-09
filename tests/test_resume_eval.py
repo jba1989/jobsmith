@@ -227,3 +227,50 @@ def test_fallback_resume_assessment_uses_resume_specific_evidence():
     assert "Backend Engineer" in combined
     assert len(assessment.issues) >= 3
     assert len(assessment.rewrite_examples) >= 2
+
+
+def test_extract_experience_highlights_local_picks_high_value_and_skips_noise():
+    resume = "\n".join([
+        "# 謝忠霖 CL Hsieh",
+        "## 專業摘要",
+        "具備 9 年以上軟體工程經驗，曾主導 CI 效能縮減約 86%。",
+        "## 核心技術",
+        "- Backend: PHP, Laravel, Python, PostgreSQL, Docker",
+        "## 工作經歷",
+        "### Synology Inc.｜Software Engineer（2021.11 – 至今）",
+        "- 庫存 API：重構兩支重複約 80% 商業邏輯的 API，SQL 查詢由 210 次降至 14 次，回應時間由 3.08 秒縮至 427 毫秒。",
+        "- CI 效率：優化測試初始化與快取，單輪測試由 1,120.8 秒降至 161.5 秒（約 86%）。",
+        "Reason for leaving: Looking for broader architectural challenges.",
+        "### Binflux Inc.｜Full-Stack Engineer（2019.08 – 2021.07）",
+        "- 設計可重用表單架構，新表單開發由約 4 小時降至 1 小時（75%），支援多家醫院超過 20 種表單。",
+        "## 學歷",
+        "- 國立中正大學｜物理學系 碩士（2012 – 2014）",
+    ])
+
+    highlights = mod.extract_experience_highlights_local(resume)
+
+    assert len(highlights) == 3
+    companies = {h.company for h in highlights}
+    assert "Synology Inc." in companies
+    assert "Binflux Inc." in companies
+    assert all(h.value >= 4 for h in highlights)
+    assert any("210" in h.result_metrics or "427" in h.result_metrics for h in highlights)
+    assert all("Reason for leaving" not in h.title and "Reason for leaving" not in h.action for h in highlights)
+
+
+def test_ensure_experience_highlights_backfills_legacy_saved_profile():
+    legacy = Profile(
+        name="謝忠霖",
+        summary="資深後端工程師",
+        skills=["PostgreSQL", "Laravel", "Docker"],
+        experiences=[
+            "Synology Inc.｜Software Engineer（2021.11 – 至今）：重構庫存 API（210→14 次 SQL 查詢）；優化 CI 測試由 1,120.8 秒降至 161.5 秒（約 86%）。",
+        ],
+        raw_text="",
+    )
+    assert legacy.experience_highlights == []
+
+    updated = mod.ensure_experience_highlights(legacy)
+
+    assert len(updated.experience_highlights) >= 2
+    assert updated.experience_highlights[0].company == "Synology Inc."

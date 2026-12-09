@@ -71,6 +71,16 @@ def _init(conn: sqlite3.Connection) -> None:
         "target_career_path_json TEXT, career_capital_json TEXT, "
         "transferable_experience TEXT, experience_gap TEXT, knowledge_gap TEXT, "
         "career_increment TEXT, jd_text TEXT, company_summary TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS interview_sessions("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, "
+        "title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'in_progress', "
+        "backend TEXT DEFAULT '', candidate_name TEXT DEFAULT '', "
+        "question_count INTEGER NOT NULL DEFAULT 0, answered_count INTEGER NOT NULL DEFAULT 0, "
+        "overall_score INTEGER, total_input_tokens INTEGER NOT NULL DEFAULT 0, "
+        "total_output_tokens INTEGER NOT NULL DEFAULT 0, total_cost_usd REAL NOT NULL DEFAULT 0.0, "
+        "jd_text TEXT, profile_json TEXT, questions_json TEXT, turns_json TEXT, "
+        "summary_json TEXT, start_usage_json TEXT, summary_usage_json TEXT)")
     conn.commit()
 
 

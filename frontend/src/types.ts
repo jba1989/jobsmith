@@ -213,12 +213,82 @@ export type PipelineEvent =
   | { type: "error"; message: string }
   | { type: "done"; package_id?: number }
 
-// 多輪面試模擬（對應後端 app/agents/interview_sim.py）
+// 多輪面試模擬（對應後端 app/agents/interview_sim.py 與 app/store/interviews.py）
 export interface InterviewQuestion { category: string; question: string }
-export interface AnswerFeedback {
-  score: number; strengths: string[]; improvements: string[]; sample_answer: string;
+export interface InterviewUsage {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  latency_ms: number;
+  calls: number;
+  backend?: string;
 }
-export interface InterviewSummary { overall_score: number; summary: string; advice: string[] }
+export interface InterviewSessionTotals {
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  answered_count: number;
+}
+export interface AnswerFeedback {
+  feedback_mode?: "ai" | "fallback";
+  fallback_reason?: string;
+  score: number;
+  strengths: string[];
+  improvements: string[];
+  matched_experiences?: string[];
+  quantification_guide?: string;
+  sample_answer: string;
+  usage?: InterviewUsage;
+  session_id?: number;
+  session_totals?: InterviewSessionTotals;
+}
+export interface InterviewSummary {
+  overall_score: number;
+  summary: string;
+  advice: string[];
+  usage?: InterviewUsage;
+  session_id?: number;
+  session_totals?: InterviewSessionTotals;
+}
+export interface InterviewTurnRecord {
+  question_index: number;
+  category: string;
+  question: string;
+  answer: string;
+  score: number;
+  feedback: AnswerFeedback;
+  usage?: InterviewUsage;
+  cumulative_usage?: InterviewUsage;
+  attempts?: number;
+  answered_at?: string;
+}
+export interface InterviewSessionSummary {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  title: string;
+  status: "in_progress" | "completed" | string;
+  backend: string;
+  candidate_name: string;
+  question_count: number;
+  answered_count: number;
+  overall_score: number | null;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+}
+export interface InterviewSessionDetail extends InterviewSessionSummary {
+  jd_text: string;
+  profile: UserProfile | null;
+  questions: InterviewQuestion[];
+  turns: InterviewTurnRecord[];
+  summary: InterviewSummary | null;
+  start_usage?: InterviewUsage | null;
+  summary_usage?: InterviewUsage | null;
+}
 
 // 與 AI 討論修改履歷/求職信時，後端回傳的修訂（對應 /api/pipeline/chat 的 updated）
 export interface RefineUpdate { summary?: string; bullets?: string[]; subject?: string; body?: string }

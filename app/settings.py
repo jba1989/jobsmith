@@ -47,8 +47,30 @@ BACKEND_KIND: dict[str, str] = {
     "openai": "byok", "anthropic": "api",
 }
 
-# 啟動時的後端（.env 的 LLM_BACKEND；預設本機 claude_cli）。執行期可由 set_backend 切換。
-_current_backend: str = os.environ.get("LLM_BACKEND", "claude_cli")
+def _detect_default_backend() -> str:
+    explicit = os.environ.get("LLM_BACKEND", "").strip()
+    if explicit:
+        return explicit
+    try:
+        from app.llm_cli import _find_cli
+        for candidate, (bin_name, env_var) in (
+            ("claude_cli", ("claude", "CLAUDE_CLI_PATH")),
+            ("codex_cli", ("codex", "CODEX_CLI_PATH")),
+            ("agy_cli", ("agy", "AGY_CLI_PATH")),
+        ):
+            if _find_cli(bin_name, env_var):
+                return candidate
+    except Exception:
+        pass
+    if os.environ.get("OPENAI_API_KEY", "").strip() or os.environ.get("OPENAI_BASE_URL", "").strip():
+        return "openai"
+    if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        return "anthropic"
+    return "claude_cli"
+
+
+# 啟動時的後端（優先讀 .env 的 LLM_BACKEND；未設定時自動選本機已安裝的 CLI，避免預設落到未安裝的 claude_cli 而靜默降級）。
+_current_backend: str = _detect_default_backend()
 
 
 def current_backend() -> str:

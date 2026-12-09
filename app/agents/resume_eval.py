@@ -1,17 +1,23 @@
 """② 履歷健檢 Agent：把履歷全文結構化成 Profile，並做健檢評分。"""
+import json
 import re
 
 from app.agents.role_taxonomy import infer_known_roles
 from app.agents.skill_lexicon import extract_skills
 from app.llm import get_llm
-from app.models import Profile, ResumeAssessment, ResumeIssue, ResumeRewrite
+from app.models import ExperienceHighlight, Profile, ResumeAssessment, ResumeIssue, ResumeRewrite
 
 STRUCTURE_SYSTEM = (
-    "你是履歷解析器。請從使用者提供的履歷全文中，抽取結構化欄位："
-    "姓名(name)、一句話定位(summary)、技能清單(skills)、經歷條列(experiences)、"
-    "學歷(education)、總年資(years_experience)、期望職務(preferred_roles)。"
-    "raw_text 欄位請直接填入空字串即可（系統會自行補上原文，不需你回填）。"
-    "找不到的欄位留空或 null，不要捏造。"
+    "你是履歷解析與高價值經歷提煉器。請從使用者提供的履歷全文中，抽取結構化欄位：\n"
+    "1. 基本欄位：姓名(name)、一句話定位(summary)、技能清單(skills)、經歷條列(experiences)、"
+    "學歷(education)、總年資(years_experience)、期望職務(preferred_roles)。\n"
+    "2. 高價值經歷提煉(experience_highlights，最多 6-8 筆)：請在匯入當下就篩出最具面試與投遞價值的代表作"
+    "（例如：效能瓶頸突破、線上事故排查、架構重構、跨系統/AI 整合、核心流程自動化、量化成果顯著的專案），"
+    "主動排除日常例行維護、空泛職責描述與離職原因。每筆拆解為 company、role、title（精煉戰績標題）、"
+    "situation_task（背景痛點/規模/挑戰）、action（關鍵技術決策與實作）、result_metrics（具體量化數據或可靠性成果）、"
+    "skills（相關技術）、value（3-5 分，5=具量化突破或架構深度的核心代表作，4=高價值交付，3=具體專案成果）。\n"
+    "3. raw_text 欄位請直接填入空字串即可（系統會自行補上原文，不需你回填）。"
+    "找不到的欄位留空或 null，不要捏造未出現在履歷中的事實或數字。"
 )
 
 EVAL_SYSTEM = (
@@ -182,6 +188,271 @@ def _infer_years_experience(resume_text: str) -> float | None:
     return max(candidates) if candidates else None
 
 
+_HIGHLIGHT_STOP_SECTIONS = (
+    "專業摘要", "summary", "核心技術", "core skills", "professional skills", "technical focus",
+    "skills", "學歷", "education", "聯絡", "contact", "語言", "languages", "證照", "certifications",
+)
+_HIGHLIGHT_WORK_SECTIONS = (
+    "工作經歷", "work experience", "professional experience", "experience",
+    "獨立專案", "專案經歷", "selected projects", "projects",
+)
+_HIGHLIGHT_SKIP_PREFIXES = (
+    "reason for leaving", "離職原因", "email:", "mail:", "phone:", "tel:", "github:", "linkedin:",
+)
+_HIGH_LEVERAGE_MARKERS = (
+    "重構", "排查", "架構", "優化", "最佳化", "主導", "設計", "導入", "解決", "消除", "評估",
+    "序列化", "併發", "race condition", "explain", "索引", "快取", "兩階段", "自動化", "gateway",
+    "mcp", "queue", "ci", "e2e", "refactored", "optimized", "redesigned", "rebuilt",
+    "re-architected", "evaluated", "eliminated", "reduced", "profiling", "sharding",
+)
+_QUANT_DETAIL_RE = re.compile(
+    r"(\d[\d,.]*\s*(?:%|％|倍|ms|毫秒|秒|s|分鐘|小時|hr|hours?|天|萬|億|k|K|M|GB|MB|次|筆|種|家|列|人)"
+    r"|(?:由|從|from)\s*[^，,；;。]{1,24}?(?:降至|縮至|縮減至|提升至|to|→)\s*[^，,；;。]{1,24}"
+    r"|\d[\d,.]*\s*→\s*\d[\d,.]*)",
+    re.IGNORECASE,
+)
+_HEADER_SEP_RE = re.compile(r"\s*(?:[｜|]|—|--|\t)\s*")
+_PERIOD_PAREN_RE = re.compile(r"[（(]\s*(?:19|20)\d{2}[^)）]*[)）]\s*$")
+_PERIOD_TAIL_RE = re.compile(
+    r"\s+(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z.]*\s+)?"
+    r"(?:19|20)\d{2}[./-]?(?:\d{1,2})?\s*(?:[-–—~至]|to)\s*(?:Present|Now|至今|(?:19|20)\d{2}[^\n]*)$",
+    re.IGNORECASE,
+)
+
+
+def _parse_experience_header(raw_line: str) -> tuple[str, str] | None:
+    """辨識『Synology Inc.｜Software Engineer（2021.11 – 至今）』或『Project — Subtitle』標題行。"""
+    stripped = raw_line.strip()
+    is_md_h3 = stripped.startswith("###")
+    clean = stripped.lstrip("#").strip()
+    if not clean or len(clean) > 110 or _CONTACT_OR_URL_RE.search(clean):
+        return None
+    if clean.startswith(("-", "*", "•")) and not is_md_h3:
+        return None
+    clean = _PERIOD_PAREN_RE.sub("", clean).strip()
+    clean = _PERIOD_TAIL_RE.sub("", clean).strip()
+    parts = [p.strip() for p in _HEADER_SEP_RE.split(clean) if p.strip()]
+    if len(parts) >= 2:
+        first, second = parts[0], parts[1]
+        # 過濾掉日期區間本身
+        if re.fullmatch(r"(?:19|20)\d{2}.*", second):
+            role = ""
+        else:
+            role = second[:50]
+        if 2 <= len(first) <= 60 and (
+            is_md_h3
+            or any(w in second.lower() or w in second for w in _TITLE_WORDS)
+            or any(tok in first.lower() for tok in ("inc", "ltd", "corp", "專案", "project"))
+        ):
+            return first, role
+    if is_md_h3 and 2 <= len(clean) <= 60:
+        return clean, ""
+    return None
+
+
+def _matched_skills_for_clause(clause: str, known_skills: list[str]) -> list[str]:
+    lowered = clause.lower()
+    hits: list[str] = []
+    for sk in known_skills:
+        s = sk.strip()
+        if s and s.lower() in lowered and s not in hits:
+            hits.append(s)
+    for sk in extract_skills(clause):
+        if sk not in hits and sk.lower() not in {h.lower() for h in hits}:
+            hits.append(sk)
+    return hits[:6]
+
+
+def _build_highlight_from_clause(
+    clause: str,
+    *,
+    company: str,
+    role: str,
+    known_skills: list[str],
+) -> tuple[int, ExperienceHighlight] | None:
+    text = re.sub(r"\s+", " ", clause.strip(" \t•*-")).strip()
+    if len(text) < 18:
+        return None
+    lowered = text.lower()
+    if any(lowered.startswith(prefix) for prefix in _HIGHLIGHT_SKIP_PREFIXES):
+        return None
+    if _CONTACT_OR_URL_RE.search(text) and not any(m in lowered for m in _EXPERIENCE_MARKERS):
+        return None
+
+    quant_matches = [m.strip() for m in _QUANT_DETAIL_RE.findall(text) if m.strip()]
+    has_leverage = any(m in lowered for m in _HIGH_LEVERAGE_MARKERS)
+    has_action = any(m in lowered for m in _EXPERIENCE_MARKERS)
+    clause_skills = _matched_skills_for_clause(text, known_skills)
+
+    if not (quant_matches or has_leverage or has_action):
+        return None
+
+    score = (
+        (5 if quant_matches else 0)
+        + (3 if has_leverage else 0)
+        + (2 if has_action else 0)
+        + min(3, len(clause_skills))
+        + (2 if company else 0)
+    )
+    if score < 4:
+        return None
+
+    if quant_matches and has_leverage:
+        value = 5
+    elif quant_matches or (has_leverage and len(clause_skills) >= 1):
+        value = 4
+    else:
+        value = 3
+
+    # 若有「主題：內容」格式（如「庫存 API：重構兩支…」），用主題組出更清楚的標題
+    topic = ""
+    body = text
+    colon_match = re.match(r"^([^：:]{2,26})[：:]\s*(.+)$", text)
+    if colon_match:
+        topic = colon_match.group(1).strip()
+        body = colon_match.group(2).strip()
+
+    first_clause = re.split(r"[；;。]", body)[0].strip()
+    if topic:
+        short_body = first_clause[:34] + ("…" if len(first_clause) > 34 else "")
+        title = f"{topic}：{short_body}"
+    else:
+        title = first_clause[:48] + ("…" if len(first_clause) > 48 else "")
+
+    # 拆出情境/行動與量化結果（排除千分位逗號如 1,120.8）
+    segments = [seg.strip() for seg in re.split(r"(?:[，；;。]|,(?!\d))\s*", body) if seg.strip()]
+    metric_segs = [
+        seg for seg in segments
+        if _QUANT_DETAIL_RE.search(seg)
+        or any(k in seg.lower() for k in ("降至", "縮至", "提升", "減少", "節省", "消除", "準確率", "reducing", "cutting", "achieving", "saving"))
+    ]
+    action_segs = [seg for seg in segments if seg not in metric_segs]
+    result_metrics = "；".join(metric_segs)[:200] if metric_segs else ("；".join(quant_matches[:3]) if quant_matches else "")
+    action_text = "，".join(action_segs)[:220] if action_segs else body[:220]
+
+    return score, ExperienceHighlight(
+        company=company,
+        role=role,
+        title=title,
+        situation_task=topic,
+        action=action_text,
+        result_metrics=result_metrics,
+        skills=clause_skills,
+        value=value,
+    )
+
+
+def extract_experience_highlights_local(
+    resume_text: str,
+    *,
+    experiences: list[str] | None = None,
+    skills: list[str] | None = None,
+    limit: int = 8,
+) -> list[ExperienceHighlight]:
+    """在匯入或載入履歷時，以零 LLM 成本提取高價值 STAR 經歷卡片，排除低價值雜訊。"""
+    if limit <= 0:
+        return []
+    known_skills = list(skills or []) or extract_skills(resume_text or "")
+    candidates: list[tuple[int, int, ExperienceHighlight]] = []
+    order = 0
+
+    raw_lines = [line.rstrip() for line in (resume_text or "").splitlines() if line.strip()]
+    current_company = ""
+    current_role = ""
+    in_skip_section = False
+
+    for raw in raw_lines:
+        stripped = raw.strip()
+        heading_clean = stripped.lstrip("#").strip().lower()
+        # 頂層區塊切換（如 ## 專業摘要 / ## 工作經歷 / ## 學歷）
+        if stripped.startswith("## ") or heading_clean in _HIGHLIGHT_STOP_SECTIONS or heading_clean in _HIGHLIGHT_WORK_SECTIONS:
+            if any(sec == heading_clean or heading_clean.startswith(sec) for sec in _HIGHLIGHT_WORK_SECTIONS):
+                in_skip_section = False
+                current_company = ""
+                current_role = ""
+                continue
+            if any(sec == heading_clean or heading_clean.startswith(sec) for sec in _HIGHLIGHT_STOP_SECTIONS):
+                in_skip_section = True
+                current_company = ""
+                current_role = ""
+                continue
+
+        header = _parse_experience_header(stripped)
+        if header is not None:
+            in_skip_section = False
+            current_company, current_role = header
+            continue
+
+        if in_skip_section:
+            continue
+
+        built = _build_highlight_from_clause(
+            stripped,
+            company=current_company,
+            role=current_role,
+            known_skills=known_skills,
+        )
+        if built is not None:
+            candidates.append((built[0], order, built[1]))
+            order += 1
+
+    # 若 raw_text 為空或未拆出足夠項目，從 Profile.experiences 條列拆解補充
+    if len(candidates) < 3 and experiences:
+        for exp_entry in experiences:
+            comp, rl, rest = "", "", exp_entry
+            prefix_match = re.match(r"^([^：:\n]{3,70})[：:]\s*(.+)$", exp_entry.strip())
+            if prefix_match:
+                hdr = _parse_experience_header("### " + prefix_match.group(1))
+                if hdr:
+                    comp, rl = hdr
+                    rest = prefix_match.group(2)
+            for clause in re.split(r"[；;]\s*", rest):
+                built = _build_highlight_from_clause(
+                    clause,
+                    company=comp,
+                    role=rl,
+                    known_skills=known_skills,
+                )
+                if built is not None:
+                    candidates.append((built[0], order, built[1]))
+                    order += 1
+
+    # 去重（避免摘要與經歷區重複同一戰績；優先保留帶公司名稱與分數較高者）
+    candidates.sort(key=lambda item: (-item[0], -item[2].value, 0 if item[2].company else 1, item[1]))
+    selected: list[ExperienceHighlight] = []
+    seen_keys: list[set[str]] = []
+    for _, _, hl in candidates:
+        tokens = set(re.findall(r"[a-z0-9+#.-]{2,}|[\u4e00-\u9fff]{2,4}", (hl.title + " " + hl.result_metrics).casefold()))
+        if tokens and any(
+            len(tokens & prev) / max(1, min(len(tokens), len(prev))) >= 0.7
+            for prev in seen_keys
+        ):
+            continue
+        if tokens:
+            seen_keys.append(tokens)
+        selected.append(hl)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+def ensure_experience_highlights(profile: Profile, *, limit: int = 8) -> Profile:
+    """確保 Profile 具備預先提煉的高價值經歷（相容舊版已儲存但尚未提煉的 Profile）。"""
+    if profile.experience_highlights:
+        return profile
+    if not (profile.raw_text or profile.experiences):
+        return profile
+    extracted = extract_experience_highlights_local(
+        profile.raw_text,
+        experiences=profile.experiences,
+        skills=profile.skills,
+        limit=limit,
+    )
+    if extracted:
+        profile.experience_highlights = extracted
+    return profile
+
+
 def _fallback_profile_from_text(resume_text: str) -> Profile:
     lines = _resume_lines(resume_text)
     skills = extract_skills(resume_text)
@@ -193,6 +464,11 @@ def _fallback_profile_from_text(resume_text: str) -> Profile:
         line for line in lines
         if any(marker in line.lower() for marker in _EXPERIENCE_MARKERS)
     ][:6]
+    highlights = extract_experience_highlights_local(
+        resume_text,
+        experiences=experiences,
+        skills=skills,
+    )
     education = next(
         (line for line in lines if any(marker in line.lower() for marker in _EDUCATION_MARKERS)),
         "",
@@ -202,6 +478,7 @@ def _fallback_profile_from_text(resume_text: str) -> Profile:
         summary=summary,
         skills=skills,
         experiences=experiences,
+        experience_highlights=highlights,
         education=education,
         years_experience=_infer_years_experience(resume_text),
         preferred_roles=roles,
@@ -233,6 +510,12 @@ def _repair_profile(profile: Profile, resume_text: str) -> Profile:
         profile.skills = fallback.skills
     if not profile.experiences:
         profile.experiences = fallback.experiences
+    if not profile.experience_highlights:
+        profile.experience_highlights = fallback.experience_highlights or extract_experience_highlights_local(
+            resume_text,
+            experiences=profile.experiences,
+            skills=profile.skills,
+        )
     if not profile.education:
         profile.education = fallback.education
     if profile.years_experience is None:
@@ -269,9 +552,14 @@ def evaluate_resume(resume_text: str, profile: Profile) -> ResumeAssessment:
     消耗 reasoning tokens，故提高 max_tokens 避免結構化輸出被截斷而無法解析。
     """
     llm = get_llm("deep", max_tokens=6000, timeout=120, structured_retries=1).with_structured_output(ResumeAssessment)
+    structured_json = json.dumps(
+        profile.model_dump(exclude={"raw_text", "parse_degraded"}, exclude_none=True),
+        ensure_ascii=False,
+        indent=2,
+    )
     human = (
         f"【履歷全文】\n{resume_text}\n\n"
-        f"【已結構化資料】\n{profile.model_dump_json(indent=2)}"
+        f"【已結構化資料】\n{structured_json}"
     )
     return llm.invoke([("system", EVAL_SYSTEM), ("human", human)])
 

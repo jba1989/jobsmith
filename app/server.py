@@ -21,11 +21,12 @@ from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app import __version__, settings, task_control
+from app import __version__, settings, task_control, telemetry
 from app.agents.company_jobs import find_company_jobs
 from app.agents.job_search import derive_queries, fallback_rank_jobs, rank_jobs
 from app.agents.local_discovery import derive_local_queries, rank_jobs_locally
 from app.agents.resume_eval import (
+    ensure_experience_highlights,
     evaluate_resume,
     fallback_resume_assessment,
     structure_profile,
@@ -76,6 +77,7 @@ from app.store import contributions as _contributions
 from app.store import db as _appdb
 from app.store import history as _history
 from app.store import inbox_jobs as _inbox_jobs
+from app.store import interviews as _interviews
 from app.store import memory as _memory
 from app.store import resume_checks as _resume_checks
 from app.store import searches as _searches
@@ -283,7 +285,7 @@ def _profile_from_json(raw: str) -> tuple[Profile | None, str | None]:
         profile = Profile(**data)
         if not (profile.name.strip() or profile.summary.strip()):
             return None, "已儲存 Profile 缺少姓名與定位摘要，請重新上傳履歷。"
-        return profile, None
+        return ensure_experience_highlights(profile), None
     except Exception as exc:  # noqa: BLE001
         return None, f"已儲存 Profile 格式無法讀取：{_err_detail(exc)}"
 
@@ -2024,6 +2026,7 @@ def update_check():
 
 class InterviewStartBody(BaseModel):
     jd_text: str
+    title: str = ""
     profile: dict | None = None
     n: int = 6
     task_id: str = ""
@@ -2033,6 +2036,9 @@ class InterviewAnswerBody(BaseModel):
     jd_text: str
     question: str
     answer: str
+    category: str = ""
+    question_index: int | None = None
+    session_id: int | None = None
     profile: dict | None = None
     task_id: str = ""
 
@@ -2040,7 +2046,33 @@ class InterviewAnswerBody(BaseModel):
 class InterviewSummaryBody(BaseModel):
     jd_text: str
     transcript: list[dict]
+    session_id: int | None = None
+    profile: dict | None = None
     task_id: str = ""
+
+
+def _measure_interview_llm(fn):
+    """包裝單次面試 LLM 呼叫，回傳 (結果, usage_dict) 供前端與資料庫記錄每次問答的 input/output tokens。"""
+    backend = settings.current_backend()
+    telem_tok = telemetry.begin_node()
+    t0 = time.perf_counter()
+    try:
+        res = fn()
+    finally:
+        raw_usage = telemetry.end_node(telem_tok)
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    in_tok = int(raw_usage.get("input_tokens") or 0)
+    out_tok = int(raw_usage.get("output_tokens") or 0)
+    usage = {
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "total_tokens": in_tok + out_tok,
+        "cost_usd": round(float(raw_usage.get("cost_usd") or 0.0), 6),
+        "latency_ms": latency_ms,
+        "calls": int(raw_usage.get("calls") or 0),
+        "backend": backend,
+    }
+    return res, usage
 
 
 @app.post("/api/interview/start")
@@ -2051,7 +2083,9 @@ def interview_start(body: InterviewStartBody):
         with task_control.task_context(token):
             profile = _resolve_profile(body)
             task_control.check_cancelled()
-            qs = generate_questions(body.jd_text, profile, n=body.n)
+            qs, usage = _measure_interview_llm(
+                lambda: generate_questions(body.jd_text, profile, n=body.n)
+            )
     except task_control.TaskCancelled:
         return JSONResponse({"error": "已停止任務"}, status_code=400)
     except Exception as exc:  # noqa: BLE001
@@ -2059,7 +2093,25 @@ def interview_start(body: InterviewStartBody):
                             status_code=400)
     finally:
         _finish_task(token)
-    return {"questions": [q.model_dump() for q in qs]}
+    q_dicts = [q.model_dump() for q in qs]
+    session_id = None
+    if not PUBLIC_WEB and q_dicts:
+        try:
+            session_id = _interviews.create_session(
+                jd_text=body.jd_text,
+                title=body.title,
+                profile=profile.model_dump(exclude={"raw_text"}) if body.profile else None,
+                questions=q_dicts,
+                start_usage=usage,
+                backend=usage["backend"],
+            )
+        except Exception:  # noqa: BLE001 — 存檔失敗不可阻斷練習
+            session_id = None
+    return {
+        "questions": q_dicts,
+        "session_id": session_id,
+        "usage": usage,
+    }
 
 
 @app.post("/api/interview/answer")
@@ -2070,7 +2122,9 @@ def interview_answer(body: InterviewAnswerBody):
         with task_control.task_context(token):
             profile = _resolve_profile(body)
             task_control.check_cancelled()
-            fb = evaluate_answer(body.question, body.answer, body.jd_text, profile)
+            fb, usage = _measure_interview_llm(
+                lambda: evaluate_answer(body.question, body.answer, body.jd_text, profile)
+            )
     except task_control.TaskCancelled:
         return JSONResponse({"error": "已停止任務"}, status_code=400)
     except Exception as exc:  # noqa: BLE001
@@ -2078,7 +2132,31 @@ def interview_answer(body: InterviewAnswerBody):
                             status_code=400)
     finally:
         _finish_task(token)
-    return fb.model_dump()
+    payload = fb.model_dump()
+    payload["usage"] = usage
+    if not PUBLIC_WEB and body.session_id:
+        try:
+            saved = _interviews.record_turn(
+                body.session_id,
+                question_index=body.question_index,
+                category=body.category,
+                question=body.question,
+                answer=body.answer,
+                feedback=fb.model_dump(),
+                usage=usage,
+            )
+            if saved is not None:
+                payload["session_id"] = saved["id"]
+                payload["session_totals"] = {
+                    "total_input_tokens": saved["total_input_tokens"],
+                    "total_output_tokens": saved["total_output_tokens"],
+                    "total_tokens": saved["total_tokens"],
+                    "total_cost_usd": saved["total_cost_usd"],
+                    "answered_count": saved["answered_count"],
+                }
+        except Exception:  # noqa: BLE001
+            pass
+    return payload
 
 
 class PipelineChatBody(BaseModel):
@@ -2122,8 +2200,11 @@ def interview_summary(body: InterviewSummaryBody):
     token = _task_from_id(body.task_id) if body.task_id else None
     try:
         with task_control.task_context(token):
+            profile = _resolve_profile(body) if body.profile else None
             task_control.check_cancelled()
-            s = summarize(body.jd_text, body.transcript)
+            s, usage = _measure_interview_llm(
+                lambda: summarize(body.jd_text, body.transcript, profile=profile)
+            )
     except task_control.TaskCancelled:
         return JSONResponse({"error": "已停止任務"}, status_code=400)
     except Exception as exc:  # noqa: BLE001
@@ -2131,7 +2212,53 @@ def interview_summary(body: InterviewSummaryBody):
                             status_code=400)
     finally:
         _finish_task(token)
-    return s.model_dump()
+    payload = s.model_dump()
+    payload["usage"] = usage
+    if not PUBLIC_WEB and body.session_id:
+        try:
+            saved = _interviews.save_summary(
+                body.session_id,
+                summary=s.model_dump(),
+                usage=usage,
+            )
+            if saved is not None:
+                payload["session_id"] = saved["id"]
+                payload["session_totals"] = {
+                    "total_input_tokens": saved["total_input_tokens"],
+                    "total_output_tokens": saved["total_output_tokens"],
+                    "total_tokens": saved["total_tokens"],
+                    "total_cost_usd": saved["total_cost_usd"],
+                    "answered_count": saved["answered_count"],
+                }
+        except Exception:  # noqa: BLE001
+            pass
+    return payload
+
+
+@app.get("/api/interview/sessions")
+def interview_sessions_list():
+    if PUBLIC_WEB:
+        return {"sessions": []}
+    return {"sessions": _interviews.list_sessions()}
+
+
+@app.get("/api/interview/sessions/{sid}")
+def interview_sessions_get(sid: int):
+    if PUBLIC_WEB:
+        return JSONResponse({"error": "公開測試版不提供練習紀錄"}, status_code=404)
+    item = _interviews.get_session(sid)
+    if item is None:
+        return JSONResponse({"error": "找不到該筆面試練習紀錄"}, status_code=404)
+    return item
+
+
+@app.delete("/api/interview/sessions/{sid}")
+def interview_sessions_delete(sid: int):
+    if PUBLIC_WEB:
+        return JSONResponse({"error": "公開測試版不提供練習紀錄"}, status_code=404)
+    if not _interviews.delete_session(sid):
+        return JSONResponse({"error": "找不到該筆面試練習紀錄"}, status_code=404)
+    return {"ok": True}
 
 
 def _resolve_profile(body: RunBody) -> Profile:
@@ -2143,8 +2270,8 @@ def _resolve_profile(body: RunBody) -> Profile:
         # 姓名與定位都沒有，視為不可用 → 回 400 友善訊息，而非拿空殼去跑 pipeline。
         if not (p.name.strip() or p.summary.strip()):
             raise ValueError("履歷缺少姓名與定位，無法產生投遞包，請重新上傳履歷。")
-        return p
-    return load_profile(str(_ROOT / "data" / "demo_profile.json"))
+        return ensure_experience_highlights(p)
+    return ensure_experience_highlights(load_profile(str(_ROOT / "data" / "demo_profile.json")))
 
 
 def _apply_preferences(profile: Profile, prefs: dict | None) -> Profile:
@@ -2291,6 +2418,7 @@ def memory_profile_put(body: ProfileMemoryBody):
         profile = Profile(**body.profile)
         if not (profile.name.strip() or profile.summary.strip()):
             raise ValueError("profile missing name and summary")
+        ensure_experience_highlights(profile)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse(
             {"error": f"履歷資料無法使用，請重新上傳履歷再試。（{_err_detail(exc)}）"},
@@ -2322,6 +2450,7 @@ def privacy_data_delete():
         _history.delete_all_packages()
         _contributions.delete_all_contributions()
         _inbox_jobs.delete_all_inbox_jobs()
+        _interviews.delete_all_sessions()
     return {"ok": True}
 
 

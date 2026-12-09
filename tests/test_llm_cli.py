@@ -447,6 +447,9 @@ def test_run_agy_strips_api_keys_and_parses_envelope(monkeypatch):
 
     monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
     monkeypatch.setenv("GOOGLE_API_KEY", "goog-secret")
+    monkeypatch.setenv("AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP", "1")
+    monkeypatch.setenv("ANTIGRAVITY_AGENT", "1")
+    monkeypatch.setenv("ANTIGRAVITY_LS_ADDRESS", "localhost:65297")
     monkeypatch.setattr(cli, "_run_process", fake_run)
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/agy")
 
@@ -454,6 +457,9 @@ def test_run_agy_strips_api_keys_and_parses_envelope(monkeypatch):
     assert out == "OK"
     assert "GEMINI_API_KEY" not in seen["env"]
     assert "GOOGLE_API_KEY" not in seen["env"]
+    assert "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP" not in seen["env"]
+    assert "ANTIGRAVITY_AGENT" not in seen["env"]
+    assert "ANTIGRAVITY_LS_ADDRESS" not in seen["env"]
     assert "--output-format" in seen["args"]
     assert "--disable-slash-commands" in seen["args"]
     assert "--model" in seen["args"]

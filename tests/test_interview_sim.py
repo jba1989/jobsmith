@@ -130,3 +130,103 @@ def test_summarize_falls_back_when_llm_returns_unusable_zero(monkeypatch):
     assert out.overall_score > 0
     assert out.summary
     assert out.advice
+
+
+def test_evaluate_answer_prompt_excludes_raw_text_and_injects_high_value_highlights(monkeypatch):
+    captured = {}
+    fb = AnswerFeedback(
+        score=86,
+        strengths=["觀點清楚"],
+        improvements=["接上 Synology BOM 案例"],
+        matched_experiences=["Synology｜BOM 查詢兩階段重寫"],
+        quantification_guide="比較 p90 延遲與掃描列數，並以 EXPLAIN ANALYZE 建立基準。",
+        sample_answer="【S 情境】…【T 任務與挑戰】…【A 我的判斷與關鍵行動】…【R 量化成果與對貴公司的價值】…",
+    )
+
+    class CapLLM:
+        def with_structured_output(self, schema):
+            return self
+
+        def invoke(self, messages):
+            captured["system"] = messages[0][1]
+            captured["human"] = messages[1][1]
+            return fb
+
+    monkeypatch.setattr(iv, "get_llm", lambda tier: CapLLM())
+    profile = Profile(
+        name="謝忠霖",
+        summary="資深後端工程師",
+        skills=["PostgreSQL", "Laravel", "Python"],
+        experiences=[
+            "Synology Inc.｜Software Engineer（2021.11 – 至今）：排查 268 萬筆 BOM PostgreSQL 查詢瓶頸由 3.08 秒降至毫秒級；優化 CI 測試由 1,120.8 秒降至 161.5 秒（86%）。",
+        ],
+        raw_text="RAW_RESUME_NOISE_SHOULD_NOT_BE_DUMPED_INTO_INTERVIEW_PROMPT",
+    )
+
+    out = iv.evaluate_answer(
+        "遇到資料庫查詢效能瓶頸時你怎麼排查與驗證？",
+        "我會先看查詢計畫找出慢的地方，調整索引或查詢結構後確認結果正確。",
+        "Senior Backend Engineer (PostgreSQL)",
+        profile,
+    )
+
+    assert "RAW_RESUME_NOISE_SHOULD_NOT_BE_DUMPED_INTO_INTERVIEW_PROMPT" not in captured["human"]
+    assert "BOM" in captured["human"]
+    assert "只根據回答內容評估" not in captured["system"]
+    assert "quantification_guide" in captured["system"]
+    assert out.matched_experiences == ["Synology｜BOM 查詢兩階段重寫"]
+    assert "EXPLAIN ANALYZE" in out.quantification_guide
+
+
+def test_fallback_feedback_grounds_star_and_quantification_in_matched_experience(monkeypatch):
+    monkeypatch.setattr(iv, "get_llm", lambda tier: BrokenLLM())
+    profile = Profile(
+        name="謝忠霖",
+        summary="資深後端工程師",
+        skills=["PostgreSQL", "Laravel"],
+        experiences=[
+            "Synology Inc.｜Software Engineer（2021.11 – 至今）：重構庫存 API，SQL 查詢由 210 次降至 14 次，回應時間由 3.08 秒縮至 427 毫秒。",
+        ],
+        raw_text="",
+    )
+
+    out = iv.evaluate_answer(
+        "請分享一次 API 效能優化經驗",
+        "我當時針對重複的庫存邏輯做重構並減少不必要的 SQL 查詢。",
+        "後端工程師",
+        profile,
+    )
+
+    assert out.matched_experiences
+    assert "210" in out.sample_answer or "427" in out.sample_answer
+    assert "【S 情境】" in out.sample_answer
+    assert "【R 量化成果" in out.sample_answer
+    assert "量化評估" in out.quantification_guide
+    assert out.feedback_mode == "fallback"
+    assert out.fallback_reason
+
+
+def test_fallback_feedback_handles_strategy_takeover_question_without_derailing_to_bug_story(monkeypatch):
+    monkeypatch.setattr(iv, "get_llm", lambda tier: BrokenLLM())
+    profile = Profile(
+        name="謝忠霖",
+        summary="資深軟體工程師",
+        skills=["PostgreSQL", "Laravel", "Python"],
+        experiences=[
+            "Synology Inc.｜Software Engineer（2021.11 – 至今）：重構兩支重複約 80% 商業邏輯的庫存 API（210→14 次查詢）；優化 CI 測試環境由 1,120.8 秒降至 161.5 秒（約 86%）。",
+        ],
+    )
+
+    out = iv.evaluate_answer(
+        "如果要接手這份 JD 的核心系統，你會如何拆解架構與風險？",
+        "我做過 AI 分析，依照高層次與低層次來分析目前的系統架構。在了解通盤設計後規劃新功能避免衝突，並透過撰寫測試代碼確保品質穩定。",
+        "全端軟體工程師",
+        profile,
+    )
+
+    assert out.feedback_mode == "fallback"
+    assert "策略與架構拆解題" in " ".join(out.improvements)
+    assert "架構收斂" in out.quantification_guide
+    assert "如果接手這份職缺的核心系統" in out.sample_answer
+    assert "。。" not in out.sample_answer
+    assert "。；" not in out.sample_answer

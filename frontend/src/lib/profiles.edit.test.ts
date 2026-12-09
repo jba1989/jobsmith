@@ -28,3 +28,17 @@ assert(Array.isArray(corrected.skills), "skills should be normalized to an array
 assert((corrected.skills as string[]).includes("Claude Code"), "skills should split on newline and punctuation")
 assert((corrected.preferred_roles as string[])[0] === "AI 工程師", "preferred roles should preserve order")
 assert(corrected.raw_text === parsedProfile.raw_text, "unknown/base profile fields should be preserved")
+
+const withHighlights: UserProfile = {
+  ...parsedProfile,
+  experiences: ["開發訂單 API"],
+  experience_highlights: [{ title: "訂單 API 優化", value: 4 }],
+}
+const unchangedExp = userProfileFromEditableProfile(editableProfileFromUserProfile(withHighlights), withHighlights)
+assert(Array.isArray(unchangedExp.experience_highlights), "unchanged experiences should preserve pre-extracted highlights")
+
+const changedExp = userProfileFromEditableProfile({
+  ...editableProfileFromUserProfile(withHighlights),
+  experiences: "改寫為全新經歷",
+}, withHighlights)
+assert(!("experience_highlights" in changedExp), "edited experiences should clear stale highlights for re-extraction")

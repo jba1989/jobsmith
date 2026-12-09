@@ -592,13 +592,26 @@ def _record_agy_usage(envelope: dict) -> None:
     """把 agy -p envelope 的 usage 回報給 telemetry。"""
     try:
         from app import telemetry
-        usage = envelope.get("usage") or {}
-        in_tok = int(usage.get("input_tokens", 0) or 0) + int(usage.get("cache_read_tokens", 0) or 0)
-        out_tok = int(usage.get("output_tokens", 0) or 0) + int(usage.get("thinking_tokens", 0) or 0)
+        usage = envelope.get("usage") or envelope.get("stats") or {}
+        in_tok = (
+            int(usage.get("input_tokens", 0) or usage.get("prompt_tokens", 0) or 0)
+            + int(usage.get("cache_read_tokens", 0) or usage.get("cache_read_input_tokens", 0) or 0)
+            + int(usage.get("cache_creation_tokens", 0) or usage.get("cache_creation_input_tokens", 0) or 0)
+        )
+        out_tok = (
+            int(usage.get("output_tokens", 0) or usage.get("completion_tokens", 0) or 0)
+            + int(usage.get("thinking_tokens", 0) or usage.get("reasoning_tokens", 0) or 0)
+        )
+        cost = float(
+            envelope.get("total_cost_usd", 0.0)
+            or usage.get("total_cost_usd", 0.0)
+            or usage.get("cost_usd", 0.0)
+            or 0.0
+        )
         telemetry.record_llm(
             input_tokens=in_tok,
             output_tokens=out_tok,
-            cost_usd=0.0,
+            cost_usd=cost,
         )
     except Exception:  # telemetry 失敗不可影響主流程
         pass
@@ -619,10 +632,12 @@ def _run_agy(
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+        if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP")
+        and not k.startswith("ANTIGRAVITY_")
     }
     if isolated:
         env = _isolated_research_env(env)
+    env = _prepend_cli_dir_to_path(env, exe)
     args = [
         exe,
         "-p",

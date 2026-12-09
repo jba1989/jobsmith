@@ -9,11 +9,45 @@ from app.llm_errors import ensure_structured_result, normalize_structured_except
 from app.settings import get_model
 
 
+def _record_api_message_usage(raw_msg) -> None:
+    """從 LangChain AIMessage 的 usage_metadata / response_metadata 擷取真實 input/output tokens。"""
+    if raw_msg is None:
+        return
+    try:
+        from app import telemetry
+        meta = getattr(raw_msg, "usage_metadata", None) or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        resp_meta = getattr(raw_msg, "response_metadata", None) or {}
+        tok_usage = (
+            (resp_meta.get("token_usage") or resp_meta.get("usage") or {})
+            if isinstance(resp_meta, dict)
+            else {}
+        )
+        in_tok = int(
+            meta.get("input_tokens")
+            or tok_usage.get("prompt_tokens")
+            or tok_usage.get("input_tokens")
+            or 0
+        )
+        out_tok = int(
+            meta.get("output_tokens")
+            or tok_usage.get("completion_tokens")
+            or tok_usage.get("output_tokens")
+            or 0
+        )
+        if in_tok or out_tok:
+            telemetry.record_llm(input_tokens=in_tok, output_tokens=out_tok, cost_usd=0.0)
+    except Exception:
+        pass
+
+
 class _FriendlyStructured:
-    def __init__(self, inner, schema, backend_label: str):
+    def __init__(self, inner, schema, backend_label: str, *, include_raw: bool = False):
         self._inner = inner
         self._schema = schema
         self._backend_label = backend_label
+        self._include_raw = include_raw
 
     def invoke(self, messages):
         task_control.check_cancelled()
@@ -25,6 +59,14 @@ class _FriendlyStructured:
             normalized = normalize_structured_exception(self._backend_label, exc)
             raise normalized from exc
         task_control.check_cancelled()
+        if self._include_raw and isinstance(result, dict) and ("raw" in result or "parsed" in result):
+            _record_api_message_usage(result.get("raw"))
+            if result.get("parsing_error") is not None and result.get("parsed") is None:
+                err = result["parsing_error"]
+                raise normalize_structured_exception(self._backend_label, err) from err
+            result = result.get("parsed")
+        else:
+            _record_api_message_usage(result)
         return ensure_structured_result(
             self._schema,
             result,
@@ -50,6 +92,7 @@ class _FriendlyStructuredChat:
         task_control.check_cancelled()
         result = self._inner.invoke(messages)
         task_control.check_cancelled()
+        _record_api_message_usage(result)
         return result
 
     def __getattr__(self, name):
@@ -60,6 +103,17 @@ def _with_friendly_structured_errors(chat, backend_label: str):
     original = chat.with_structured_output
 
     def with_structured_output(schema, *args, **kwargs):
+        if "include_raw" not in kwargs:
+            try:
+                inner = original(schema, *args, include_raw=True, **kwargs)
+                return _FriendlyStructured(
+                    inner,
+                    schema,
+                    backend_label,
+                    include_raw=True,
+                )
+            except TypeError:
+                pass
         return _FriendlyStructured(
             original(schema, *args, **kwargs),
             schema,

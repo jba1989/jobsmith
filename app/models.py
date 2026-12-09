@@ -27,12 +27,50 @@ def coerce_str_list(v):
     return v
 
 
+class ExperienceHighlight(BaseModel):
+    """履歷匯入時預先萃取的高價值過往經歷（供面試與客製精準取用，避免塞滿 context window）。"""
+    company: str = Field(default="", description="公司或專案來源，如 Synology Inc.")
+    role: str = Field(default="", description="當下職稱，如 Software Engineer")
+    title: str = Field(default="", description="一句話高價值戰績標題")
+    situation_task: str = Field(default="", description="S/T：背景痛點、資料或業務規模、任務挑戰")
+    action: str = Field(default="", description="A：核心技術決策、架構取捨或主導行動")
+    result_metrics: str = Field(default="", description="R：具體量化成果、前後對比或可靠性指標")
+    skills: list[str] = Field(default_factory=list, description="相關核心技能與技術棧")
+    value: int = Field(default=4, ge=1, le=5, description="面試素材價值 1-5（優先保留 3-5 分代表作）")
+
+    @field_validator("company", "role", "title", "situation_task", "action", "result_metrics", mode="before")
+    @classmethod
+    def _coerce_highlight_strs(cls, v):
+        return coerce_str(v)
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _coerce_highlight_skills(cls, v):
+        return coerce_str_list(v)
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _coerce_highlight_value(cls, v):
+        if v is None or v == "":
+            return 4
+        try:
+            num = int(round(float(v)))
+        except (TypeError, ValueError):
+            m = re.search(r"\d+", str(v))
+            num = int(m.group()) if m else 4
+        return max(1, min(5, num))
+
+
 class Profile(BaseModel):
     """使用者求職背景。"""
     name: str = ""
     summary: str = Field(default="", description="一句話自我介紹/定位")
     skills: list[str] = Field(default_factory=list)
     experiences: list[str] = Field(default_factory=list, description="經歷條列")
+    experience_highlights: list[ExperienceHighlight] = Field(
+        default_factory=list,
+        description="匯入履歷時提煉的高價值 STAR 經歷卡片（最多 6-8 筆代表作，排除日常瑣碎維護）",
+    )
     education: str = ""
     years_experience: float | None = None
     preferred_roles: list[str] = Field(default_factory=list)
@@ -51,6 +89,21 @@ class Profile(BaseModel):
     @classmethod
     def _coerce_lists(cls, v):
         return coerce_str_list(v)
+
+    @field_validator("experience_highlights", mode="before")
+    @classmethod
+    def _coerce_highlights(cls, v):
+        if not v or not isinstance(v, (list, tuple)):
+            return []
+        cleaned: list[ExperienceHighlight | dict] = []
+        for item in v:
+            if isinstance(item, ExperienceHighlight):
+                if item.title.strip() or item.action.strip() or item.result_metrics.strip():
+                    cleaned.append(item)
+            elif isinstance(item, dict):
+                if any(str(item.get(k) or "").strip() for k in ("title", "action", "result_metrics", "situation_task")):
+                    cleaned.append(item)
+        return cleaned[:10]
 
     @field_validator("years_experience", mode="before")
     @classmethod
@@ -375,10 +428,39 @@ class InterviewQuestionList(BaseModel):
 
 class AnswerFeedback(BaseModel):
     """對單一作答的即時回饋。"""
+    feedback_mode: Literal["ai", "fallback"] = Field(
+        default="ai",
+        description="ai=真實 AI 教練產出 | fallback=AI 後端失敗時的本機規則備援",
+    )
+    fallback_reason: str = Field(
+        default="",
+        description="落入本機規則備援時的錯誤原因；正常 AI 產出時為空字串",
+    )
     score: int = Field(default=0, ge=0, le=100)
     strengths: list[str] = Field(default_factory=list)
     improvements: list[str] = Field(default_factory=list)
-    sample_answer: str = Field(default="", description="示範答法")
+    matched_experiences: list[str] = Field(
+        default_factory=list,
+        description="從求職者履歷或高價值經歷庫中挑出、最適合支撐本題回答的真實案例",
+    )
+    quantification_guide: str = Field(
+        default="",
+        description="針對求職者回答案例的具體量化數據定義與量化評估方法教學",
+    )
+    sample_answer: str = Field(
+        default="",
+        description="結合求職者回答觀點與履歷真實經歷、以 STAR 架構改寫的示範答法",
+    )
+
+    @field_validator("strengths", "improvements", "matched_experiences", mode="before")
+    @classmethod
+    def _coerce_fb_lists(cls, v):
+        return coerce_str_list(v)
+
+    @field_validator("quantification_guide", "sample_answer", "fallback_reason", mode="before")
+    @classmethod
+    def _coerce_fb_strs(cls, v):
+        return coerce_str(v)
 
 
 class InterviewSummary(BaseModel):

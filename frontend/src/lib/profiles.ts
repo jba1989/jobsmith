@@ -44,12 +44,20 @@ export function editableProfileFromUserProfile(profile?: UserProfile | null): Ed
 export function userProfileFromEditableProfile(editable: EditableProfile, base: UserProfile = {}): UserProfile {
   const yearsText = editable.years_experience.trim()
   const years = Number(yearsText)
+  const nextExperiences = splitEditableList(editable.experiences)
+  const prevExperiences = strList(base.experiences)
+  const experiencesChanged = nextExperiences.join("\n") !== prevExperiences.join("\n")
+  const nextBase = { ...base }
+  if (experiencesChanged) {
+    // 使用者手動改過經歷重點時清空舊 highlights，交由後端依新經歷重新提煉高價值素材
+    delete nextBase.experience_highlights
+  }
   return {
-    ...base,
+    ...nextBase,
     name: editable.name.trim(),
     summary: editable.summary.trim(),
     skills: splitEditableList(editable.skills),
-    experiences: splitEditableList(editable.experiences),
+    experiences: nextExperiences,
     education: editable.education.trim(),
     years_experience: yearsText ? (Number.isFinite(years) ? years : yearsText) : null,
     preferred_roles: splitEditableList(editable.preferred_roles),
