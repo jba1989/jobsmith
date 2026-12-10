@@ -247,12 +247,25 @@ def _extract_json(text: str) -> str:
     return text[start:]  # 未閉合 → 交給驗證報錯
 
 
+def _strip_schema_titles(node):
+    """移除 Pydantic 自動產生的多餘 title 欄位（保留 root/enum/type/description），無損縮減 schema token。"""
+    if isinstance(node, dict):
+        return {
+            k: _strip_schema_titles(v)
+            for k, v in node.items()
+            if not (k == "title" and isinstance(v, str) and "properties" not in node)
+        }
+    if isinstance(node, list):
+        return [_strip_schema_titles(item) for item in node]
+    return node
+
+
 def _schema_instruction(schema_model: Type[BaseModel]) -> str:
-    schema = schema_model.model_json_schema()
+    schema = _strip_schema_titles(schema_model.model_json_schema())
     return (
         "請『只』輸出一個符合下列 JSON Schema 的 JSON 物件，"
         "不要任何說明文字、不要 markdown 圍欄：\n"
-        + json.dumps(schema, ensure_ascii=False)
+        + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
     )
 
 
@@ -348,11 +361,10 @@ def _run_claude(prompt: str, model: str, allowed_tools: list[str] | None = None,
             "--allowedTools",
             *tools,
         ]
-    if isolated:
-        with tempfile.TemporaryDirectory(prefix="jobsmith_research_") as td:
-            proc = _run_process(args, env=env, timeout=timeout, cwd=td)
-    else:
-        proc = _run_process(args, env=env, timeout=timeout)
+    # 一律在空暫存目錄執行純文字／研究呼叫，避免 agy 向上掃描工作區 .git / GEMINI.md / .agents 專案規則而灌入多餘上下文
+    td_prefix = "jobsmith_research_" if isolated else "jobsmith_agy_"
+    with tempfile.TemporaryDirectory(prefix=td_prefix) as td:
+        proc = _run_process(args, env=env, timeout=timeout, cwd=td)
     if proc.returncode != 0:
         raise RuntimeError(f"claude CLI 失敗（rc={proc.returncode}）：{(proc.stderr or '')[:300]}")
     try:
@@ -381,17 +393,21 @@ def run_claude_structured_research(schema, messages, model: str):
 
 
 def _record_usage(envelope: dict) -> None:
-    """把 claude -p envelope 的 usage / total_cost_usd 回報給 telemetry（先前直接丟棄）。"""
+    """把 claude -p envelope 的 usage / total_cost_usd 回報給 telemetry（同時保留快取拆解）。"""
     try:
         from app import telemetry
         usage = envelope.get("usage") or {}
-        in_tok = (int(usage.get("input_tokens", 0) or 0)
-                  + int(usage.get("cache_read_input_tokens", 0) or 0)
-                  + int(usage.get("cache_creation_input_tokens", 0) or 0))
+        uncached = int(usage.get("input_tokens", 0) or 0)
+        c_read = int(usage.get("cache_read_input_tokens", 0) or 0)
+        c_create = int(usage.get("cache_creation_input_tokens", 0) or 0)
+        in_tok = uncached + c_read + c_create
         telemetry.record_llm(
             input_tokens=in_tok,
             output_tokens=int(usage.get("output_tokens", 0) or 0),
             cost_usd=float(envelope.get("total_cost_usd", 0.0) or 0.0),
+            uncached_input_tokens=uncached,
+            cache_read_tokens=c_read,
+            cache_creation_tokens=c_create,
         )
     except Exception:  # telemetry 失敗不可影響主流程
         pass
@@ -587,21 +603,23 @@ class CodexCLIChat:
 # Antigravity CLI（agy -p）
 # ---------------------------------------------------------------------------
 
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_PURE_LLM_AGENT = "jobsmith-pure-llm"
+_PURE_LLM_AGENT_FILE = _PROJECT_ROOT / ".agents" / "agents" / f"{_PURE_LLM_AGENT}.md"
 
-def _record_agy_usage(envelope: dict) -> None:
-    """把 agy -p envelope 的 usage 回報給 telemetry。"""
+
+def _record_agy_usage(envelope: dict, *, harness_mode: str = "") -> None:
+    """把 agy -p envelope 的 usage 回報給 telemetry（明確拆開 uncached_input 與 cache_read）。"""
     try:
         from app import telemetry
         usage = envelope.get("usage") or envelope.get("stats") or {}
-        in_tok = (
-            int(usage.get("input_tokens", 0) or usage.get("prompt_tokens", 0) or 0)
-            + int(usage.get("cache_read_tokens", 0) or usage.get("cache_read_input_tokens", 0) or 0)
-            + int(usage.get("cache_creation_tokens", 0) or usage.get("cache_creation_input_tokens", 0) or 0)
-        )
-        out_tok = (
-            int(usage.get("output_tokens", 0) or usage.get("completion_tokens", 0) or 0)
-            + int(usage.get("thinking_tokens", 0) or usage.get("reasoning_tokens", 0) or 0)
-        )
+        uncached = int(usage.get("input_tokens", 0) or usage.get("prompt_tokens", 0) or 0)
+        c_read = int(usage.get("cache_read_tokens", 0) or usage.get("cache_read_input_tokens", 0) or 0)
+        c_create = int(usage.get("cache_creation_tokens", 0) or usage.get("cache_creation_input_tokens", 0) or 0)
+        in_tok = uncached + c_read + c_create
+        gen_out = int(usage.get("output_tokens", 0) or usage.get("completion_tokens", 0) or 0)
+        thinking = int(usage.get("thinking_tokens", 0) or usage.get("reasoning_tokens", 0) or 0)
+        out_tok = gen_out + thinking
         cost = float(
             envelope.get("total_cost_usd", 0.0)
             or usage.get("total_cost_usd", 0.0)
@@ -612,9 +630,22 @@ def _record_agy_usage(envelope: dict) -> None:
             input_tokens=in_tok,
             output_tokens=out_tok,
             cost_usd=cost,
+            uncached_input_tokens=uncached,
+            cache_read_tokens=c_read,
+            cache_creation_tokens=c_create,
+            thinking_tokens=thinking,
+            harness_mode=harness_mode,
         )
     except Exception:  # telemetry 失敗不可影響主流程
         pass
+
+
+def _is_agent_selection_error(proc) -> bool:
+    detail = f"{getattr(proc, 'stderr', '') or ''}\n{getattr(proc, 'stdout', '') or ''}".lower()
+    return any(
+        token in detail
+        for token in (_PURE_LLM_AGENT, "agent not found", "unknown agent", "flag provided but not defined: -agent", "unknown flag: --agent")
+    )
 
 
 def _run_agy(
@@ -625,7 +656,13 @@ def _run_agy(
     effort: str | None = None,
     isolated: bool = False,
 ) -> str:
-    """呼叫 `agy -p`（訂閱），以 --output-format json 取模型回覆。"""
+    """呼叫 `agy -p`（訂閱），以 --output-format json 取模型回覆。
+
+    非研究類純文字／JSON 生成（isolated=False）優先使用專案內建的 `jobsmith-pure-llm` agent
+    （`inheritCustomizations: false` + `excludeDefaultComponents: true` + `tools: []`），
+    徹底卸除全域 MCP servers、80+ Skills、Plugins 與預設 Coding 工具描述（省下 ~20k input tokens）。
+    若舊版 CLI 或未信任目錄找不到該 agent，則自動無縫退回空暫存目錄執行。
+    """
     exe = _find_cli("agy", "AGY_CLI_PATH")
     if not exe:
         raise RuntimeError("找不到 agy CLI，請確認已安裝並在 PATH。")
@@ -653,11 +690,22 @@ def _run_agy(
         args += ["--model", model]
     if effort:
         args += ["--effort", effort]
-    if isolated:
-        with tempfile.TemporaryDirectory(prefix="jobsmith_research_") as td:
+
+    proc = None
+    harness_mode = "research_sandbox" if isolated else "default_fallback"
+    if not isolated and _PURE_LLM_AGENT_FILE.exists():
+        pure_args = [*args, "--agent", _PURE_LLM_AGENT]
+        proc = _run_process(pure_args, env=env, timeout=timeout, cwd=str(_PROJECT_ROOT))
+        if proc.returncode == 0:
+            harness_mode = "pure_llm"
+        elif _is_agent_selection_error(proc):
+            proc = None
+
+    if proc is None:
+        td_prefix = "jobsmith_research_" if isolated else "jobsmith_agy_"
+        with tempfile.TemporaryDirectory(prefix=td_prefix) as td:
             proc = _run_process(args, env=env, timeout=timeout, cwd=td)
-    else:
-        proc = _run_process(args, env=env, timeout=timeout)
+
     if proc.returncode != 0:
         raise RuntimeError(f"agy CLI 失敗（rc={proc.returncode}）：{(proc.stderr or '')[:300]}")
     try:
@@ -672,7 +720,7 @@ def _run_agy(
         raise RuntimeError(
             f"agy CLI 回報錯誤（status={status}）：{envelope.get('error') or envelope.get('response')}"
         )
-    _record_agy_usage(envelope)
+    _record_agy_usage(envelope, harness_mode=harness_mode)
     return envelope.get("response", "")
 
 

@@ -30,6 +30,9 @@ def test_record_usage_parses_claude_envelope():
     })
     usage = telemetry.end_node(tok)
     assert usage["input_tokens"] == 45      # 30 + 10 + 5
+    assert usage["uncached_input_tokens"] == 30
+    assert usage["cache_read_tokens"] == 10
+    assert usage["cache_creation_tokens"] == 5
     assert usage["output_tokens"] == 40
     assert abs(usage["cost_usd"] - 0.012) < 1e-9
 

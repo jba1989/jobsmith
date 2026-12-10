@@ -20,6 +20,11 @@ class LLMCall:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float = 0.0
+    uncached_input_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    thinking_tokens: int = 0
+    harness_mode: str = ""
 
 
 def begin_node():
@@ -34,7 +39,12 @@ def end_node(token) -> dict:
         "calls": len(sink),
         "input_tokens": sum(c.input_tokens for c in sink),
         "output_tokens": sum(c.output_tokens for c in sink),
+        "uncached_input_tokens": sum(c.uncached_input_tokens for c in sink),
+        "cache_read_tokens": sum(c.cache_read_tokens for c in sink),
+        "cache_creation_tokens": sum(c.cache_creation_tokens for c in sink),
+        "thinking_tokens": sum(c.thinking_tokens for c in sink),
         "cost_usd": round(sum(c.cost_usd for c in sink), 6),
+        "harness_mode": next((c.harness_mode for c in reversed(sink) if c.harness_mode), ""),
     }
     try:
         _SINK.reset(token)
@@ -43,8 +53,37 @@ def end_node(token) -> dict:
     return usage
 
 
-def record_llm(input_tokens: int = 0, output_tokens: int = 0, cost_usd: float = 0.0) -> None:
+def record_llm(
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cost_usd: float = 0.0,
+    *,
+    uncached_input_tokens: int | None = None,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    thinking_tokens: int = 0,
+    harness_mode: str = "",
+) -> None:
     """後端每次 LLM 呼叫後回報用量；不在節點蒐集區間內（sink=None）則略過。"""
     sink = _SINK.get()
     if sink is not None:
-        sink.append(LLMCall(int(input_tokens or 0), int(output_tokens or 0), float(cost_usd or 0.0)))
+        total_in = int(input_tokens or 0)
+        c_read = int(cache_read_tokens or 0)
+        c_create = int(cache_creation_tokens or 0)
+        uncached = (
+            int(uncached_input_tokens)
+            if uncached_input_tokens is not None
+            else max(0, total_in - c_read - c_create)
+        )
+        sink.append(
+            LLMCall(
+                input_tokens=total_in,
+                output_tokens=int(output_tokens or 0),
+                cost_usd=float(cost_usd or 0.0),
+                uncached_input_tokens=uncached,
+                cache_read_tokens=c_read,
+                cache_creation_tokens=c_create,
+                thinking_tokens=int(thinking_tokens or 0),
+                harness_mode=str(harness_mode or ""),
+            )
+        )

@@ -9,7 +9,9 @@ import re
 
 from app import settings
 from app.agents.prompt_context import interview_profile_context, select_interview_experiences
+from app.intake.jd_formatter import compact_jd_for_interview_rules
 from app.llm import get_llm
+from app.llm_cli import _schema_instruction
 from app.models import (
     AnswerFeedback,
     InterviewQuestion,
@@ -92,7 +94,8 @@ def _safe_contributions(profile: Profile) -> list[dict]:
 
 
 def _compact_jd(jd: str) -> str:
-    return (jd or "").strip()[:_MAX_JD_PROMPT_CHARS]
+    cleaned = compact_jd_for_interview_rules(jd or "", max_chars=_MAX_JD_PROMPT_CHARS)
+    return cleaned or (jd or "").strip()[:_MAX_JD_PROMPT_CHARS]
 
 
 def _profile_focus(profile: Profile) -> str:
@@ -346,42 +349,96 @@ def generate_questions(jd: str, profile: Profile, n: int = 6) -> list[InterviewQ
     return out.items[:n]
 
 
-def evaluate_answer(question: str, answer: str, jd: str, profile: Profile) -> AnswerFeedback:
+def build_evaluate_prompt(
+    question: str,
+    answer: str,
+    jd: str,
+    profile: Profile,
+    *,
+    raw_jd_chars: int | None = None,
+) -> tuple[str, str, dict]:
+    """組裝單題評分實際送給模型的 (system, human, prompt_snapshot)，供前端透明觀測字數與內容。"""
+    contribs = _safe_contributions(profile)
     ctx = interview_profile_context(
         profile,
-        _safe_contributions(profile),
+        contribs,
         jd_text=jd,
         question=question,
         answer=answer,
         highlight_limit=4,
     )
+    jd_sent = _compact_jd(jd)
     human = (
-        f"【目標職缺】\n{_compact_jd(jd)}\n\n"
+        f"【目標職缺】\n{jd_sent}\n\n"
         f"【面試題目】\n{question}\n\n"
         f"【求職者的原始回答】\n{answer}\n\n"
         f"【求職者背景與本題精選高價值過往經歷】\n{ctx}"
     )
+    schema_chars = len(_schema_instruction(AnswerFeedback))
+    orig_jd_len = raw_jd_chars if raw_jd_chars is not None else len((jd or "").strip())
+    snapshot = {
+        "system_chars": len(_FB_SYSTEM),
+        "jd_original_chars": orig_jd_len,
+        "jd_sent_chars": len(jd_sent),
+        "question_answer_chars": len(question or "") + len(answer or ""),
+        "context_chars": len(ctx),
+        "profile_raw_chars": len(profile.raw_text or ""),
+        "schema_chars": schema_chars,
+        "total_prompt_chars": len(_FB_SYSTEM) + len(human) + schema_chars,
+        "system_prompt": _FB_SYSTEM,
+        "human_prompt": human,
+    }
+    return _FB_SYSTEM, human, snapshot
+
+
+def evaluate_answer_with_debug(
+    question: str,
+    answer: str,
+    jd: str,
+    profile: Profile,
+    *,
+    raw_jd_chars: int | None = None,
+) -> tuple[AnswerFeedback, dict]:
+    sys_prompt, human, snapshot = build_evaluate_prompt(
+        question,
+        answer,
+        jd,
+        profile,
+        raw_jd_chars=raw_jd_chars,
+    )
     try:
         llm = get_llm("standard").with_structured_output(AnswerFeedback)
-        result = llm.invoke([("system", _FB_SYSTEM), ("human", human)])
+        result = llm.invoke([("system", sys_prompt), ("human", human)])
     except Exception as exc:
         logging.getLogger("uvicorn.error").warning(
             "interview_sim.evaluate_answer fallback (backend=%s): %s",
             settings.current_backend(),
             exc,
         )
-        return _fallback_feedback(question, answer, profile, jd=jd, reason=str(exc))
+        return _fallback_feedback(question, answer, profile, jd=jd_from_snapshot(jd, snapshot), reason=str(exc)), snapshot
     if _unusable_feedback(result, answer):
-        return _fallback_feedback(
-            question,
-            answer,
-            profile,
-            jd=jd,
-            reason="模型回傳空白或無效評分，已切換至本機備援回饋",
+        return (
+            _fallback_feedback(
+                question,
+                answer,
+                profile,
+                jd=jd_from_snapshot(jd, snapshot),
+                reason="模型回傳空白或無效評分，已切換至本機備援回饋",
+            ),
+            snapshot,
         )
     result.feedback_mode = "ai"
     result.fallback_reason = ""
-    return result
+    return result, snapshot
+
+
+def jd_from_snapshot(raw_jd: str, snapshot: dict) -> str:
+    return raw_jd or ""
+
+
+def evaluate_answer(question: str, answer: str, jd: str, profile: Profile) -> AnswerFeedback:
+    fb, _ = evaluate_answer_with_debug(question, answer, jd, profile)
+    return fb
 
 
 def summarize(jd: str, transcript: list[dict], profile: Profile | None = None) -> InterviewSummary:

@@ -79,8 +79,20 @@ def _init(conn: sqlite3.Connection) -> None:
         "question_count INTEGER NOT NULL DEFAULT 0, answered_count INTEGER NOT NULL DEFAULT 0, "
         "overall_score INTEGER, total_input_tokens INTEGER NOT NULL DEFAULT 0, "
         "total_output_tokens INTEGER NOT NULL DEFAULT 0, total_cost_usd REAL NOT NULL DEFAULT 0.0, "
-        "jd_text TEXT, profile_json TEXT, questions_json TEXT, turns_json TEXT, "
+        "total_uncached_input_tokens INTEGER NOT NULL DEFAULT 0, "
+        "total_cache_read_tokens INTEGER NOT NULL DEFAULT 0, "
+        "jd_text TEXT, compact_jd_text TEXT, jd_clean_meta_json TEXT, "
+        "profile_json TEXT, questions_json TEXT, turns_json TEXT, "
         "summary_json TEXT, start_usage_json TEXT, summary_usage_json TEXT)")
+    iv_cols = {r[1] for r in conn.execute("PRAGMA table_info(interview_sessions)").fetchall()}
+    for col_name, col_def in (
+        ("total_uncached_input_tokens", "INTEGER NOT NULL DEFAULT 0"),
+        ("total_cache_read_tokens", "INTEGER NOT NULL DEFAULT 0"),
+        ("compact_jd_text", "TEXT"),
+        ("jd_clean_meta_json", "TEXT"),
+    ):
+        if col_name not in iv_cols:
+            conn.execute(f"ALTER TABLE interview_sessions ADD COLUMN {col_name} {col_def}")
     conn.commit()
 
 

@@ -145,3 +145,73 @@ def test_format_jd_structured_falls_back_to_rules_on_llm_error(monkeypatch):
     assert res["formatter_mode"] == "rule"
     assert res["salary"] == "NT$ 70,000"
     assert "開發後端服務" in res["work_description"]
+
+
+def test_compact_jd_for_interview_rules_strips_statutory_benefits_and_keeps_core_tech():
+    raw = """I102 Java全端軟體工程師
+公司：台灣大哥大
+薪資：NT$ 810,000 - 1,079,998 (年薪)
+【工作內容】
+1. 參與跨單位系統架構規劃與 MyCharge CPO 平台開發
+【必備技能】
+1. 熟悉 Java、SQL、JavaScript、HTML5、CSS、SA/SD
+【加分條件】
+1. 熟悉 PostgreSQL、Redis、Docker、CI/CD、GCP
+遠端型態
+每月可申請10日居家上班
+員工福利
+勞保、健保、特別休假、勞退、婚假
+每胎新生兒補助6萬元生育津貼、6歲以下子女每年補助1萬元育兒津貼
+三節禮券
+免費紓壓肩頸按摩服務
+特約商店、渡假飯店、遊樂園簽約優惠"""
+
+    cleaned = jd_formatter.compact_jd_for_interview_rules(raw)
+
+    assert "Java" in cleaned
+    assert "PostgreSQL" in cleaned
+    assert "MyCharge CPO" in cleaned
+    assert "810,000" in cleaned
+    assert "每月可申請10日居家上班" in cleaned
+    for perk in ("生育津貼", "三節禮券", "肩頸按摩", "遊樂園"):
+        assert perk not in cleaned
+    assert len(cleaned) < len(raw)
+
+
+def test_clean_jd_for_interview_uses_cheapest_low_effort_llm_and_caches(monkeypatch):
+    jd_formatter._INTERVIEW_JD_CACHE.clear()
+    calls = []
+
+    class FakeStructured:
+        def invoke(self, messages):
+            return jd_formatter._InterviewCoreJD(
+                role_header="資深後端工程師｜測試公司｜台北（混合遠端）｜年薪 120-160 萬",
+                team_and_domain="負責高流量訂單與金流平台",
+                core_responsibilities=["設計微服務 API 與非同步佇列"],
+                required_tech_and_skills=["Python", "FastAPI", "PostgreSQL", "Redis"],
+                nice_to_have_tech=["Kubernetes", "GCP"],
+            )
+
+    class FakeChat:
+        def with_structured_output(self, schema):
+            return FakeStructured()
+
+    import app.llm as llm_mod
+
+    def fake_get_llm(tier, **kw):
+        calls.append((tier, kw))
+        return FakeChat()
+
+    monkeypatch.setattr(llm_mod, "get_llm", fake_get_llm)
+    long_jd = "資深後端工程師\n【工作內容】\n" + ("負責核心系統與資料庫架構設計、API 效能最佳化與跨系統整合。\n" * 20) + "員工福利\n三節禮券與免費肩頸按摩\n"
+
+    first = jd_formatter.clean_jd_for_interview(long_jd, use_llm=True)
+    second = jd_formatter.clean_jd_for_interview(long_jd, use_llm=True)
+
+    assert first["mode"] == "llm_cheap"
+    assert second["mode"] == "cached"
+    assert len(calls) == 1
+    assert calls[0][0] == "cheap"
+    assert calls[0][1]["prefer_cheapest"] is True
+    assert "FastAPI" in first["text"]
+    assert "肩頸按摩" not in first["text"]

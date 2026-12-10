@@ -428,7 +428,9 @@ def test_find_cli_returns_none_when_missing_everywhere(monkeypatch):
     assert cli._find_cli("claude", "CLAUDE_CLI_PATH") is None
 
 
-def test_run_agy_strips_api_keys_and_parses_envelope(monkeypatch):
+def test_run_agy_strips_api_keys_and_uses_pure_llm_agent(monkeypatch):
+    from app import telemetry
+
     seen = {}
 
     class FakeProc:
@@ -440,9 +442,10 @@ def test_run_agy_strips_api_keys_and_parses_envelope(monkeypatch):
         })
         stderr = ""
 
-    def fake_run(args, *, env, timeout, stdin_text=None):
+    def fake_run(args, *, env, timeout, stdin_text=None, cwd=None):
         seen["args"] = args
         seen["env"] = env
+        seen["cwd"] = cwd
         return FakeProc()
 
     monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
@@ -453,19 +456,90 @@ def test_run_agy_strips_api_keys_and_parses_envelope(monkeypatch):
     monkeypatch.setattr(cli, "_run_process", fake_run)
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/agy")
 
+    tok = telemetry.begin_node()
     out = cli._run_agy("hello", model="gemini-4-hydrogen-medium", effort="low")
+    usage = telemetry.end_node(tok)
+
     assert out == "OK"
     assert "GEMINI_API_KEY" not in seen["env"]
     assert "GOOGLE_API_KEY" not in seen["env"]
     assert "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP" not in seen["env"]
     assert "ANTIGRAVITY_AGENT" not in seen["env"]
     assert "ANTIGRAVITY_LS_ADDRESS" not in seen["env"]
+    assert seen["cwd"] == str(cli._PROJECT_ROOT)
+    assert "--agent" in seen["args"]
+    assert cli._PURE_LLM_AGENT in seen["args"]
     assert "--output-format" in seen["args"]
     assert "--disable-slash-commands" in seen["args"]
     assert "--model" in seen["args"]
     assert "gemini-4-hydrogen-medium" in seen["args"]
     assert "--effort" in seen["args"]
     assert "low" in seen["args"]
+    assert usage["harness_mode"] == "pure_llm"
+    assert usage["input_tokens"] == 13
+    assert usage["uncached_input_tokens"] == 10
+    assert usage["cache_read_tokens"] == 3
+
+
+def test_run_agy_falls_back_when_pure_llm_agent_not_found(monkeypatch):
+    from app import telemetry
+
+    calls = []
+
+    class NotFoundProc:
+        returncode = 1
+        stdout = ""
+        stderr = "Agent Not Found: jobsmith-pure-llm"
+
+    class OkProc:
+        returncode = 0
+        stdout = json.dumps({
+            "status": "SUCCESS",
+            "response": "FALLBACK_OK",
+            "usage": {"input_tokens": 20, "output_tokens": 4},
+        })
+        stderr = ""
+
+    def fake_run(args, *, env, timeout, stdin_text=None, cwd=None):
+        calls.append((list(args), cwd))
+        return NotFoundProc() if len(calls) == 1 else OkProc()
+
+    monkeypatch.setattr(cli, "_run_process", fake_run)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/agy")
+
+    tok = telemetry.begin_node()
+    out = cli._run_agy("hello")
+    usage = telemetry.end_node(tok)
+
+    assert out == "FALLBACK_OK"
+    assert len(calls) == 2
+    assert "--agent" in calls[0][0]
+    assert "--agent" not in calls[1][0]
+    assert calls[1][1] and "jobsmith_agy_" in calls[1][1]
+    assert usage["harness_mode"] == "default_fallback"
+
+
+def test_run_agy_isolated_research_keeps_tools_and_sandbox(monkeypatch):
+    seen = {}
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"status": "SUCCESS", "response": "RESEARCH_OK", "usage": {}})
+        stderr = ""
+
+    def fake_run(args, *, env, timeout, stdin_text=None, cwd=None):
+        seen["args"] = args
+        seen["cwd"] = cwd
+        return FakeProc()
+
+    monkeypatch.setattr(cli, "_run_process", fake_run)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/agy")
+
+    out = cli._run_agy("research company", isolated=True)
+    assert out == "RESEARCH_OK"
+    assert "--sandbox" in seen["args"]
+    assert "--agent" not in seen["args"]
+    assert seen["cwd"] and "jobsmith_research_" in seen["cwd"]
 
 
 def test_run_agy_raises_on_error_status(monkeypatch):

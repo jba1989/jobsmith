@@ -2029,11 +2029,13 @@ class InterviewStartBody(BaseModel):
     title: str = ""
     profile: dict | None = None
     n: int = 6
+    clean_jd: bool = True
     task_id: str = ""
 
 
 class InterviewAnswerBody(BaseModel):
     jd_text: str
+    compact_jd_text: str = ""
     question: str
     answer: str
     category: str = ""
@@ -2045,6 +2047,7 @@ class InterviewAnswerBody(BaseModel):
 
 class InterviewSummaryBody(BaseModel):
     jd_text: str
+    compact_jd_text: str = ""
     transcript: list[dict]
     session_id: int | None = None
     profile: dict | None = None
@@ -2052,7 +2055,7 @@ class InterviewSummaryBody(BaseModel):
 
 
 def _measure_interview_llm(fn):
-    """包裝單次面試 LLM 呼叫，回傳 (結果, usage_dict) 供前端與資料庫記錄每次問答的 input/output tokens。"""
+    """包裝單次面試 LLM 呼叫，回傳 (結果, usage_dict) 供前端與資料庫記錄新輸入與快取拆解後的 token。"""
     backend = settings.current_backend()
     telem_tok = telemetry.begin_node()
     t0 = time.perf_counter()
@@ -2063,28 +2066,59 @@ def _measure_interview_llm(fn):
     latency_ms = int((time.perf_counter() - t0) * 1000)
     in_tok = int(raw_usage.get("input_tokens") or 0)
     out_tok = int(raw_usage.get("output_tokens") or 0)
+    c_read = int(raw_usage.get("cache_read_tokens") or 0)
+    c_create = int(raw_usage.get("cache_creation_tokens") or 0)
+    uncached = int(
+        raw_usage.get("uncached_input_tokens")
+        if raw_usage.get("uncached_input_tokens") is not None
+        else max(0, in_tok - c_read - c_create)
+    )
+    thinking = int(raw_usage.get("thinking_tokens") or 0)
     usage = {
         "input_tokens": in_tok,
         "output_tokens": out_tok,
+        "uncached_input_tokens": uncached,
+        "cache_read_tokens": c_read,
+        "cache_creation_tokens": c_create,
+        "thinking_tokens": thinking,
         "total_tokens": in_tok + out_tok,
         "cost_usd": round(float(raw_usage.get("cost_usd") or 0.0), 6),
         "latency_ms": latency_ms,
         "calls": int(raw_usage.get("calls") or 0),
         "backend": backend,
+        "harness_mode": str(raw_usage.get("harness_mode") or ""),
     }
     return res, usage
+
+
+def _session_totals_payload(saved: dict) -> dict:
+    return {
+        "total_input_tokens": saved["total_input_tokens"],
+        "total_output_tokens": saved["total_output_tokens"],
+        "total_uncached_input_tokens": saved.get("total_uncached_input_tokens", 0),
+        "total_cache_read_tokens": saved.get("total_cache_read_tokens", 0),
+        "total_tokens": saved["total_tokens"],
+        "total_cost_usd": saved["total_cost_usd"],
+        "answered_count": saved["answered_count"],
+    }
 
 
 @app.post("/api/interview/start")
 def interview_start(body: InterviewStartBody):
     from app.agents.interview_sim import generate_questions
+    from app.intake.jd_formatter import clean_jd_for_interview
     token = _task_from_id(body.task_id) if body.task_id else None
     try:
         with task_control.task_context(token):
             profile = _resolve_profile(body)
             task_control.check_cancelled()
+            jd_clean_res, clean_usage = _measure_interview_llm(
+                lambda: clean_jd_for_interview(body.jd_text, use_llm=body.clean_jd)
+            )
+            compact_jd = jd_clean_res["text"] or body.jd_text
+            task_control.check_cancelled()
             qs, usage = _measure_interview_llm(
-                lambda: generate_questions(body.jd_text, profile, n=body.n)
+                lambda: generate_questions(compact_jd, profile, n=body.n)
             )
     except task_control.TaskCancelled:
         return JSONResponse({"error": "已停止任務"}, status_code=400)
@@ -2094,36 +2128,113 @@ def interview_start(body: InterviewStartBody):
     finally:
         _finish_task(token)
     q_dicts = [q.model_dump() for q in qs]
+    jd_clean_meta = {
+        "original_chars": jd_clean_res["original_chars"],
+        "cleaned_chars": jd_clean_res["cleaned_chars"],
+        "saved_pct": jd_clean_res["saved_pct"],
+        "mode": jd_clean_res["mode"],
+        "clean_usage": clean_usage,
+    }
     session_id = None
+    session_totals = None
     if not PUBLIC_WEB and q_dicts:
         try:
             session_id = _interviews.create_session(
                 jd_text=body.jd_text,
+                compact_jd_text=compact_jd,
+                jd_clean_meta=jd_clean_meta,
                 title=body.title,
                 profile=profile.model_dump(exclude={"raw_text"}) if body.profile else None,
                 questions=q_dicts,
                 start_usage=usage,
                 backend=usage["backend"],
             )
+            saved = _interviews.get_session(session_id)
+            if saved is not None:
+                session_totals = _session_totals_payload(saved)
         except Exception:  # noqa: BLE001 — 存檔失敗不可阻斷練習
             session_id = None
     return {
         "questions": q_dicts,
         "session_id": session_id,
+        "compact_jd_text": compact_jd,
+        "jd_clean_meta": jd_clean_meta,
         "usage": usage,
+        "session_totals": session_totals,
     }
+
+
+def _ensure_interview_compact_jd(
+    jd_text: str,
+    compact_jd_text: str,
+    stored_session: dict | None,
+) -> tuple[str, str, dict | None]:
+    """若舊練習場次尚未清洗 JD，首次作答／總評時自動用 cheap+low_effort 補跑一次並寫回，避免舊場次漏享清洗降耗。"""
+    explicit = (compact_jd_text or "").strip()
+    if explicit:
+        return explicit, "", None
+    stored_compact = str((stored_session or {}).get("compact_jd_text") or "").strip()
+    if stored_compact:
+        return stored_compact, "", None
+    raw = (jd_text or "").strip()
+    if not raw:
+        return "", "", None
+
+    from app.intake.jd_formatter import clean_jd_for_interview
+
+    jd_clean_res, clean_usage = _measure_interview_llm(
+        lambda: clean_jd_for_interview(raw, use_llm=True)
+    )
+    cleaned = (jd_clean_res.get("text") or "").strip() or raw
+    jd_clean_meta = {
+        "original_chars": jd_clean_res["original_chars"],
+        "cleaned_chars": jd_clean_res["cleaned_chars"],
+        "saved_pct": jd_clean_res["saved_pct"],
+        "mode": jd_clean_res["mode"],
+        "clean_usage": clean_usage,
+    }
+    if not PUBLIC_WEB and stored_session and stored_session.get("id"):
+        try:
+            _interviews.update_session_compact_jd(
+                int(stored_session["id"]),
+                compact_jd_text=cleaned,
+                jd_clean_meta=jd_clean_meta,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return cleaned, cleaned, jd_clean_meta
 
 
 @app.post("/api/interview/answer")
 def interview_answer(body: InterviewAnswerBody):
-    from app.agents.interview_sim import evaluate_answer
+    from app.agents.interview_sim import evaluate_answer_with_debug
     token = _task_from_id(body.task_id) if body.task_id else None
+    stored_session = (
+        _interviews.get_session(body.session_id)
+        if (not PUBLIC_WEB and body.session_id)
+        else None
+    )
+    raw_jd_chars = len((body.jd_text or "").strip())
+    backfilled_compact = ""
+    backfilled_meta = None
     try:
         with task_control.task_context(token):
             profile = _resolve_profile(body)
             task_control.check_cancelled()
-            fb, usage = _measure_interview_llm(
-                lambda: evaluate_answer(body.question, body.answer, body.jd_text, profile)
+            effective_jd, backfilled_compact, backfilled_meta = _ensure_interview_compact_jd(
+                body.jd_text,
+                body.compact_jd_text,
+                stored_session,
+            )
+            task_control.check_cancelled()
+            (fb, prompt_snapshot), usage = _measure_interview_llm(
+                lambda: evaluate_answer_with_debug(
+                    body.question,
+                    body.answer,
+                    effective_jd,
+                    profile,
+                    raw_jd_chars=raw_jd_chars,
+                )
             )
     except task_control.TaskCancelled:
         return JSONResponse({"error": "已停止任務"}, status_code=400)
@@ -2134,6 +2245,11 @@ def interview_answer(body: InterviewAnswerBody):
         _finish_task(token)
     payload = fb.model_dump()
     payload["usage"] = usage
+    payload["prompt_snapshot"] = prompt_snapshot
+    if backfilled_compact:
+        payload["compact_jd_text"] = backfilled_compact
+    if backfilled_meta:
+        payload["jd_clean_meta"] = backfilled_meta
     if not PUBLIC_WEB and body.session_id:
         try:
             saved = _interviews.record_turn(
@@ -2144,16 +2260,11 @@ def interview_answer(body: InterviewAnswerBody):
                 answer=body.answer,
                 feedback=fb.model_dump(),
                 usage=usage,
+                prompt_snapshot=prompt_snapshot,
             )
             if saved is not None:
                 payload["session_id"] = saved["id"]
-                payload["session_totals"] = {
-                    "total_input_tokens": saved["total_input_tokens"],
-                    "total_output_tokens": saved["total_output_tokens"],
-                    "total_tokens": saved["total_tokens"],
-                    "total_cost_usd": saved["total_cost_usd"],
-                    "answered_count": saved["answered_count"],
-                }
+                payload["session_totals"] = _session_totals_payload(saved)
         except Exception:  # noqa: BLE001
             pass
     return payload
@@ -2198,12 +2309,25 @@ def pipeline_chat(body: PipelineChatBody):
 def interview_summary(body: InterviewSummaryBody):
     from app.agents.interview_sim import summarize
     token = _task_from_id(body.task_id) if body.task_id else None
+    stored_session = (
+        _interviews.get_session(body.session_id)
+        if (not PUBLIC_WEB and body.session_id)
+        else None
+    )
+    backfilled_compact = ""
+    backfilled_meta = None
     try:
         with task_control.task_context(token):
             profile = _resolve_profile(body) if body.profile else None
             task_control.check_cancelled()
+            effective_jd, backfilled_compact, backfilled_meta = _ensure_interview_compact_jd(
+                body.jd_text,
+                body.compact_jd_text,
+                stored_session,
+            )
+            task_control.check_cancelled()
             s, usage = _measure_interview_llm(
-                lambda: summarize(body.jd_text, body.transcript, profile=profile)
+                lambda: summarize(effective_jd, body.transcript, profile=profile)
             )
     except task_control.TaskCancelled:
         return JSONResponse({"error": "已停止任務"}, status_code=400)
@@ -2214,6 +2338,10 @@ def interview_summary(body: InterviewSummaryBody):
         _finish_task(token)
     payload = s.model_dump()
     payload["usage"] = usage
+    if backfilled_compact:
+        payload["compact_jd_text"] = backfilled_compact
+    if backfilled_meta:
+        payload["jd_clean_meta"] = backfilled_meta
     if not PUBLIC_WEB and body.session_id:
         try:
             saved = _interviews.save_summary(
@@ -2223,13 +2351,7 @@ def interview_summary(body: InterviewSummaryBody):
             )
             if saved is not None:
                 payload["session_id"] = saved["id"]
-                payload["session_totals"] = {
-                    "total_input_tokens": saved["total_input_tokens"],
-                    "total_output_tokens": saved["total_output_tokens"],
-                    "total_tokens": saved["total_tokens"],
-                    "total_cost_usd": saved["total_cost_usd"],
-                    "answered_count": saved["answered_count"],
-                }
+                payload["session_totals"] = _session_totals_payload(saved)
         except Exception:  # noqa: BLE001
             pass
     return payload

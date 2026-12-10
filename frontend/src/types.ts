@@ -218,15 +218,41 @@ export interface InterviewQuestion { category: string; question: string }
 export interface InterviewUsage {
   input_tokens: number;
   output_tokens: number;
+  uncached_input_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
+  thinking_tokens?: number;
   total_tokens: number;
   cost_usd: number;
   latency_ms: number;
   calls: number;
   backend?: string;
+  harness_mode?: string;
+}
+export interface InterviewPromptSnapshot {
+  system_chars: number;
+  jd_original_chars: number;
+  jd_sent_chars: number;
+  question_answer_chars: number;
+  context_chars: number;
+  profile_raw_chars: number;
+  schema_chars: number;
+  total_prompt_chars: number;
+  system_prompt: string;
+  human_prompt: string;
+}
+export interface InterviewJdCleanMeta {
+  original_chars: number;
+  cleaned_chars: number;
+  saved_pct: number;
+  mode: "llm_cheap" | "rule" | "cached" | string;
+  clean_usage?: InterviewUsage;
 }
 export interface InterviewSessionTotals {
   total_input_tokens: number;
   total_output_tokens: number;
+  total_uncached_input_tokens?: number;
+  total_cache_read_tokens?: number;
   total_tokens: number;
   total_cost_usd: number;
   answered_count: number;
@@ -241,8 +267,11 @@ export interface AnswerFeedback {
   quantification_guide?: string;
   sample_answer: string;
   usage?: InterviewUsage;
+  prompt_snapshot?: InterviewPromptSnapshot;
   session_id?: number;
   session_totals?: InterviewSessionTotals;
+  compact_jd_text?: string;
+  jd_clean_meta?: InterviewJdCleanMeta;
 }
 export interface InterviewSummary {
   overall_score: number;
@@ -251,6 +280,8 @@ export interface InterviewSummary {
   usage?: InterviewUsage;
   session_id?: number;
   session_totals?: InterviewSessionTotals;
+  compact_jd_text?: string;
+  jd_clean_meta?: InterviewJdCleanMeta;
 }
 export interface InterviewTurnRecord {
   question_index: number;
@@ -261,6 +292,7 @@ export interface InterviewTurnRecord {
   feedback: AnswerFeedback;
   usage?: InterviewUsage;
   cumulative_usage?: InterviewUsage;
+  prompt_snapshot?: InterviewPromptSnapshot;
   attempts?: number;
   answered_at?: string;
 }
@@ -277,11 +309,15 @@ export interface InterviewSessionSummary {
   overall_score: number | null;
   total_input_tokens: number;
   total_output_tokens: number;
+  total_uncached_input_tokens?: number;
+  total_cache_read_tokens?: number;
   total_tokens: number;
   total_cost_usd: number;
 }
 export interface InterviewSessionDetail extends InterviewSessionSummary {
   jd_text: string;
+  compact_jd_text?: string;
+  jd_clean_meta?: InterviewJdCleanMeta | null;
   profile: UserProfile | null;
   questions: InterviewQuestion[];
   turns: InterviewTurnRecord[];

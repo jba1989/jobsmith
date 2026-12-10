@@ -7,6 +7,8 @@ import type {
   AnswerFeedback,
   InterviewSummary,
   InterviewUsage,
+  InterviewPromptSnapshot,
+  InterviewJdCleanMeta,
   InterviewTurnRecord,
   InterviewSessionSummary,
   InterviewSessionDetail,
@@ -22,7 +24,7 @@ import { ScoreRing } from "../components/ScoreRing"
 import {
   MessagesSquare, CheckCircle2, AlertTriangle, RefreshCw, ArrowRight, Archive, Loader2, X,
   UserRound, XCircle, Trophy, Gauge, Sparkles, Cpu, Coins, Timer, ClipboardList, Trash2,
-  ChevronDown, ChevronUp,
+  ChevronDown, ChevronUp, FileText, Wand2,
 } from "../ui/icons"
 
 interface PkgPick {
@@ -35,6 +37,8 @@ interface Session {
   sessionId: number | null
   title: string
   jd: string
+  compactJd: string
+  jdCleanMeta: InterviewJdCleanMeta | null
   profile: UserProfile | null
   loading: boolean   // 出題／載入紀錄中
   busy: boolean      // 送出/評分/總評中
@@ -49,6 +53,8 @@ interface Session {
   summaryUsage: InterviewUsage | null
   totalInputTokens: number
   totalOutputTokens: number
+  totalUncachedInputTokens: number
+  totalCacheReadTokens: number
   totalCostUsd: number
 }
 
@@ -58,6 +64,8 @@ function newSession(key: string, title: string, jd = "", profile: UserProfile | 
     sessionId: null,
     title,
     jd,
+    compactJd: "",
+    jdCleanMeta: null,
     profile,
     loading: true,
     busy: false,
@@ -72,6 +80,8 @@ function newSession(key: string, title: string, jd = "", profile: UserProfile | 
     summaryUsage: null,
     totalInputTokens: 0,
     totalOutputTokens: 0,
+    totalUncachedInputTokens: 0,
+    totalCacheReadTokens: 0,
     totalCostUsd: 0,
   }
 }
@@ -109,19 +119,58 @@ function UsageInline({ usage, prefix }: { usage?: InterviewUsage | null; prefix?
   if (!usage) return null
   const inTok = usage.input_tokens || 0
   const outTok = usage.output_tokens || 0
+  const cacheRead = usage.cache_read_tokens || 0
+  const cacheCreate = usage.cache_creation_tokens || 0
+  const uncached = usage.uncached_input_tokens !== undefined
+    ? usage.uncached_input_tokens
+    : Math.max(0, inTok - cacheRead - cacheCreate)
+  const thinking = usage.thinking_tokens || 0
   const dur = fmtDuration(usage.latency_ms)
   const cost = fmtCost(usage.cost_usd)
+  const hasCache = cacheRead > 0 || cacheCreate > 0
+
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
       {prefix && <span className="font-medium text-slate-500">{prefix}</span>}
-      <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-700">
-        <Cpu className="w-3 h-3 text-brand-600" />
-        Input {fmtNum(inTok)} · Output {fmtNum(outTok)}
+      {hasCache ? (
+        <>
+          <span
+            className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-emerald-800"
+            title="本次實際新計算的未快取輸入 Token（不含 CLI Agent 固定底座快取）"
+          >
+            <Cpu className="w-3 h-3 text-emerald-600" />
+            新輸入 {fmtNum(uncached)}
+          </span>
+          <span
+            className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600"
+            title={`CLI 底座／上下文快取讀取 ${fmtNum(cacheRead)}${cacheCreate > 0 ? ` + 建立快取 ${fmtNum(cacheCreate)}` : ""}（總 Input ${fmtNum(inTok)}）`}
+          >
+            快取讀取 {fmtNum(cacheRead)}
+          </span>
+        </>
+      ) : (
+        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-700">
+          <Cpu className="w-3 h-3 text-brand-600" />
+          Input {fmtNum(inTok)}
+        </span>
+      )}
+      <span
+        className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-700"
+        title={thinking > 0 ? `回覆輸出 ${fmtNum(Math.max(0, outTok - thinking))} + 推理思考 ${fmtNum(thinking)}` : undefined}
+      >
+        Output {fmtNum(outTok)}{thinking > 0 ? ` (含思考 ${fmtNum(thinking)})` : ""}
       </span>
-      <span className="text-slate-400">（合計 {fmtNum(inTok + outTok)} tokens）</span>
       {cost && (
         <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 font-mono text-amber-800">
           <Coins className="w-3 h-3 text-amber-600" />{cost}
+        </span>
+      )}
+      {usage.harness_mode === "pure_llm" && (
+        <span
+          className="inline-flex items-center gap-1 rounded-md bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-medium text-teal-800"
+          title="已透過 jobsmith-pure-llm 自訂 Agent 卸除全域 MCP Tools、80+ Skills、Plugins 與預設 Coding 工具描述"
+        >
+          0 MCP / 0 工具模式
         </span>
       )}
       {dur && (
@@ -133,37 +182,156 @@ function UsageInline({ usage, prefix }: { usage?: InterviewUsage | null; prefix?
   )
 }
 
-function SessionTokenBar({ session }: { session: Session }) {
-  const total = session.totalInputTokens + session.totalOutputTokens
-  const cost = fmtCost(session.totalCostUsd)
+function PromptInspector({ snapshot }: { snapshot?: InterviewPromptSnapshot | null }) {
+  const [open, setOpen] = useState(false)
+  if (!snapshot) return null
+  const jdSaved = snapshot.jd_original_chars > snapshot.jd_sent_chars
+    ? Math.round((1 - snapshot.jd_sent_chars / Math.max(1, snapshot.jd_original_chars)) * 100)
+    : 0
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div className="flex flex-wrap items-center gap-2 text-slate-700">
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-          <Cpu className="w-3.5 h-3.5 text-brand-600" />
-          本場累計 Token：
+    <div className="mt-3 rounded-lg border border-slate-200 bg-white overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3 py-2 text-left flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 hover:bg-slate-50 transition"
+      >
+        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+          <FileText className="w-3.5 h-3.5 text-brand-600" />
+          觀測面板：檢視本次送給 AI 的實際業務 Prompt（共 {fmtNum(snapshot.total_prompt_chars)} 字元）
         </span>
-        <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-mono">
-          Input <strong className="text-slate-900">{fmtNum(session.totalInputTokens)}</strong>
-        </span>
-        <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-mono">
-          Output <strong className="text-slate-900">{fmtNum(session.totalOutputTokens)}</strong>
-        </span>
-        <span className="text-slate-500 font-mono">共 {fmtNum(total)}</span>
-        {cost && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 font-mono text-amber-800">
-            <Coins className="w-3 h-3 text-amber-600" />{cost}
+        <span className="inline-flex items-center gap-2 font-mono text-[11px] text-slate-500">
+          <span>
+            JD {fmtNum(snapshot.jd_sent_chars)} 字{jdSaved > 0 ? ` (-${jdSaved}%)` : ""}
           </span>
-        )}
-      </div>
-      <div className="flex items-center gap-2 text-slate-500">
-        <span>已作答 {session.turns.length} / {session.questions.length} 題</span>
-        {session.sessionId && (
-          <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
-            <CheckCircle2 className="w-3 h-3" />自動存檔 #{session.sessionId}
+          <span>· 精選經歷 {fmtNum(snapshot.context_chars)} 字</span>
+          <span>· 規則+Schema {fmtNum(snapshot.system_chars + snapshot.schema_chars)} 字</span>
+          {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2.5 text-xs">
+          <div className="flex flex-wrap gap-2 font-mono text-[11px] text-slate-600">
+            <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+              教練指令：{fmtNum(snapshot.system_chars)} 字
+            </span>
+            <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+              核心 JD：{fmtNum(snapshot.jd_original_chars)} → {fmtNum(snapshot.jd_sent_chars)} 字
+            </span>
+            <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+              履歷原文：{fmtNum(snapshot.profile_raw_chars)} 字（0 傳送）→ 精選經歷：{fmtNum(snapshot.context_chars)} 字
+            </span>
+            <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+              題目+回答：{fmtNum(snapshot.question_answer_chars)} 字
+            </span>
+            <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+              JSON Schema：{fmtNum(snapshot.schema_chars)} 字
+            </span>
+          </div>
+          <div>
+            <p className="font-semibold text-slate-700 mb-1">實際送出的業務資料（Human Prompt，含清洗後 JD 與入選的 Top 4 經歷）</p>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-700 leading-relaxed">
+              {snapshot.human_prompt}
+            </pre>
+          </div>
+          <details className="text-slate-600">
+            <summary className="cursor-pointer font-medium hover:text-slate-800">展開教練系統規則（System Prompt）</summary>
+            <pre className="mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap rounded border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-600 leading-relaxed">
+              {snapshot.system_prompt}
+            </pre>
+          </details>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SessionTokenBar({ session }: { session: Session }) {
+  const [showJdDiff, setShowJdDiff] = useState(false)
+  const cost = fmtCost(session.totalCostUsd)
+  const hasCache = session.totalCacheReadTokens > 0
+  const meta = session.jdCleanMeta
+  const modeText = meta?.mode === "llm_cheap"
+    ? "輕量模型 + low effort 清洗"
+    : meta?.mode === "cached"
+      ? "快取核心 JD"
+      : "規則清洗福利雜訊"
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 space-y-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700">
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+            <Cpu className="w-3.5 h-3.5 text-brand-600" />
+            本場累計 Token：
           </span>
-        )}
+          {hasCache ? (
+            <>
+              <span
+                className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-emerald-900"
+                title="實際新輸入的業務與對話 Token 累計（不含固定底座快取）"
+              >
+                新輸入 <strong className="font-semibold">{fmtNum(session.totalUncachedInputTokens)}</strong>
+              </span>
+              <span
+                className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-mono text-slate-600"
+                title={`命中快取的 CLI 底座 Token 累計（總 Input 為 ${fmtNum(session.totalInputTokens)}）`}
+              >
+                快取讀取 <strong>{fmtNum(session.totalCacheReadTokens)}</strong>
+              </span>
+            </>
+          ) : (
+            <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-mono">
+              Input <strong className="text-slate-900">{fmtNum(session.totalInputTokens)}</strong>
+            </span>
+          )}
+          <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-mono">
+            Output <strong className="text-slate-900">{fmtNum(session.totalOutputTokens)}</strong>
+          </span>
+          {cost && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 font-mono text-amber-800">
+              <Coins className="w-3 h-3 text-amber-600" />{cost}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-slate-500">
+          {meta && meta.original_chars > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowJdDiff((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-indigo-800 hover:bg-indigo-100 transition"
+              title="點擊檢視清洗前後的職缺內容對照，確認核心技術要求未遺漏"
+            >
+              <Wand2 className="w-3 h-3 text-indigo-600" />
+              JD 核心提煉：{fmtNum(meta.original_chars)} → {fmtNum(meta.cleaned_chars)} 字
+              {meta.saved_pct > 0 ? ` (-${meta.saved_pct}%)` : ""}
+            </button>
+          )}
+          <span>已作答 {session.turns.length} / {session.questions.length} 題</span>
+          {session.sessionId && (
+            <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+              <CheckCircle2 className="w-3 h-3" />自動存檔 #{session.sessionId}
+            </span>
+          )}
+        </div>
       </div>
+
+      {showJdDiff && session.compactJd && (
+        <div className="rounded-lg border border-indigo-200 bg-white p-3 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span className="font-semibold text-indigo-900">
+              送入面試官的核心職缺內容（{modeText}；已剔除勞健保／禮券／宣傳雜訊）
+            </span>
+            {meta?.clean_usage && (meta.clean_usage.input_tokens > 0 || meta.clean_usage.output_tokens > 0) && (
+              <span className="font-mono">
+                一次性清洗消耗：新輸入 {fmtNum(meta.clean_usage.uncached_input_tokens ?? meta.clean_usage.input_tokens)} · Out {fmtNum(meta.clean_usage.output_tokens)}
+              </span>
+            )}
+          </div>
+          <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-700 leading-relaxed">
+            {session.compactJd}
+          </pre>
+        </div>
+      )}
     </div>
   )
 }
@@ -235,7 +403,9 @@ function TurnHistoryList(
                     )}
                     {u && (
                       <span className="ml-auto font-mono text-[11px] text-slate-500 bg-slate-100 rounded px-1.5 py-0.5">
-                        In {fmtNum(u.input_tokens)} · Out {fmtNum(u.output_tokens)}
+                        {(u.cache_read_tokens || 0) > 0
+                          ? `新In ${fmtNum(u.uncached_input_tokens ?? Math.max(0, u.input_tokens - (u.cache_read_tokens || 0)))} · 快取 ${fmtNum(u.cache_read_tokens)} · Out ${fmtNum(u.output_tokens)}`
+                          : `In ${fmtNum(u.input_tokens)} · Out ${fmtNum(u.output_tokens)}`}
                       </span>
                     )}
                   </div>
@@ -309,6 +479,8 @@ function TurnHistoryList(
                     </div>
                   )}
 
+                  <PromptInspector snapshot={turn.prompt_snapshot || fb?.prompt_snapshot} />
+
                   {onJumpToQuestion && (
                     <div className="pt-1">
                       <Button variant="secondary" size="sm" onClick={() => onJumpToQuestion(turn.question_index)}>
@@ -335,6 +507,7 @@ export function InterviewView(
   const [packages, setPackages] = useState<PkgPick[]>([])
   const [savedSessions, setSavedSessions] = useState<InterviewSessionSummary[]>([])
   const [manualJd, setManualJd] = useState("")
+  const [cleanJdWithAi, setCleanJdWithAi] = useState(true)
   const taskRefs = useRef<Record<string, { taskId: string; ctrl: AbortController }>>({})
 
   const cur = sessions.find((s) => s.key === currentKey) || null
@@ -392,6 +565,8 @@ export function InterviewView(
       loading: true,
       error: "",
       jd,
+      compactJd: "",
+      jdCleanMeta: null,
       profile,
       sessionId: null,
       questions: [],
@@ -404,6 +579,8 @@ export function InterviewView(
       summaryUsage: null,
       totalInputTokens: 0,
       totalOutputTokens: 0,
+      totalUncachedInputTokens: 0,
+      totalCacheReadTokens: 0,
       totalCostUsd: 0,
     })
     const { taskId, ctrl } = startTask(key, "interview-start")
@@ -412,21 +589,32 @@ export function InterviewView(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
-        body: JSON.stringify({ jd_text: jd, title: sessionTitle, profile, task_id: taskId }),
+        body: JSON.stringify({
+          jd_text: jd,
+          title: sessionTitle,
+          profile,
+          clean_jd: cleanJdWithAi,
+          task_id: taskId,
+        }),
       })
       const d = await r.json()
       if (!r.ok) { patch(key, { loading: false, error: d.error || "啟動失敗" }); return }
       const qs: InterviewQuestion[] = d.questions || []
       if (!qs.length) { patch(key, { loading: false, error: "AI 暫時無法出題，請稍後再試或換一份 JD。" }); return }
       const u = (d.usage || null) as InterviewUsage | null
+      const totals = d.session_totals
       patch(key, {
         loading: false,
         questions: qs,
+        compactJd: d.compact_jd_text || "",
+        jdCleanMeta: d.jd_clean_meta || null,
         sessionId: typeof d.session_id === "number" ? d.session_id : null,
         startUsage: u,
-        totalInputTokens: u?.input_tokens || 0,
-        totalOutputTokens: u?.output_tokens || 0,
-        totalCostUsd: u?.cost_usd || 0,
+        totalInputTokens: totals?.total_input_tokens ?? (u?.input_tokens || 0),
+        totalOutputTokens: totals?.total_output_tokens ?? (u?.output_tokens || 0),
+        totalUncachedInputTokens: totals?.total_uncached_input_tokens ?? (u?.uncached_input_tokens || 0),
+        totalCacheReadTokens: totals?.total_cache_read_tokens ?? (u?.cache_read_tokens || 0),
+        totalCostUsd: totals?.total_cost_usd ?? (u?.cost_usd || 0),
       })
       void loadSavedSessions()
     } catch (e) {
@@ -493,6 +681,8 @@ export function InterviewView(
         sessionId: d.id,
         title: d.title || `練習紀錄 #${d.id}`,
         jd: d.jd_text || "",
+        compactJd: d.compact_jd_text || "",
+        jdCleanMeta: d.jd_clean_meta || null,
         profile: d.profile ?? activeProfile?.profile ?? null,
         questions: qs,
         idx: nextIdx,
@@ -504,6 +694,8 @@ export function InterviewView(
         summaryUsage: d.summary_usage || null,
         totalInputTokens: d.total_input_tokens || 0,
         totalOutputTokens: d.total_output_tokens || 0,
+        totalUncachedInputTokens: d.total_uncached_input_tokens || 0,
+        totalCacheReadTokens: d.total_cache_read_tokens || 0,
         totalCostUsd: d.total_cost_usd || 0,
       })
     } catch {
@@ -561,6 +753,7 @@ export function InterviewView(
         signal: ctrl.signal,
         body: JSON.stringify({
           jd_text: cur.jd,
+          compact_jd_text: cur.compactJd,
           question: q.question,
           category: q.category || "",
           question_index: cur.idx,
@@ -580,11 +773,16 @@ export function InterviewView(
         ? {
             input_tokens: (prevCum?.input_tokens || 0) + (turnUsage.input_tokens || 0),
             output_tokens: (prevCum?.output_tokens || 0) + (turnUsage.output_tokens || 0),
+            uncached_input_tokens: (prevCum?.uncached_input_tokens || 0) + (turnUsage.uncached_input_tokens || 0),
+            cache_read_tokens: (prevCum?.cache_read_tokens || 0) + (turnUsage.cache_read_tokens || 0),
+            cache_creation_tokens: (prevCum?.cache_creation_tokens || 0) + (turnUsage.cache_creation_tokens || 0),
+            thinking_tokens: (prevCum?.thinking_tokens || 0) + (turnUsage.thinking_tokens || 0),
             total_tokens: (prevCum?.total_tokens || 0) + (turnUsage.total_tokens || 0),
             cost_usd: (prevCum?.cost_usd || 0) + (turnUsage.cost_usd || 0),
             latency_ms: (prevCum?.latency_ms || 0) + (turnUsage.latency_ms || 0),
             calls: (prevCum?.calls || 0) + (turnUsage.calls || 0),
             backend: turnUsage.backend || prevCum?.backend,
+            harness_mode: turnUsage.harness_mode || prevCum?.harness_mode,
           }
         : prevCum
 
@@ -597,6 +795,7 @@ export function InterviewView(
         feedback: d,
         usage: turnUsage,
         cumulative_usage: cumUsage,
+        prompt_snapshot: d.prompt_snapshot,
         attempts: (existingTurn?.attempts || 0) + 1,
         answered_at: new Date().toISOString(),
       }
@@ -610,12 +809,20 @@ export function InterviewView(
         busy: false,
         feedback: d,
         turns: nextTurns,
+        compactJd: d.compact_jd_text || cur.compactJd,
+        jdCleanMeta: d.jd_clean_meta || cur.jdCleanMeta,
         totalInputTokens: totals
           ? totals.total_input_tokens
           : cur.totalInputTokens + (turnUsage?.input_tokens || 0),
         totalOutputTokens: totals
           ? totals.total_output_tokens
           : cur.totalOutputTokens + (turnUsage?.output_tokens || 0),
+        totalUncachedInputTokens: totals?.total_uncached_input_tokens !== undefined
+          ? totals.total_uncached_input_tokens
+          : cur.totalUncachedInputTokens + (turnUsage?.uncached_input_tokens || 0),
+        totalCacheReadTokens: totals?.total_cache_read_tokens !== undefined
+          ? totals.total_cache_read_tokens
+          : cur.totalCacheReadTokens + (turnUsage?.cache_read_tokens || 0),
         totalCostUsd: totals
           ? totals.total_cost_usd
           : cur.totalCostUsd + (turnUsage?.cost_usd || 0),
@@ -654,6 +861,7 @@ export function InterviewView(
         signal: ctrl.signal,
         body: JSON.stringify({
           jd_text: cur.jd,
+          compact_jd_text: cur.compactJd,
           session_id: cur.sessionId,
           transcript: cur.turns.map((t) => ({ question: t.question, answer: t.answer })),
           profile: cur.profile,
@@ -668,12 +876,20 @@ export function InterviewView(
         busy: false,
         summary: d,
         summaryUsage: sumUsage,
+        compactJd: d.compact_jd_text || cur.compactJd,
+        jdCleanMeta: d.jd_clean_meta || cur.jdCleanMeta,
         totalInputTokens: totals
           ? totals.total_input_tokens
           : cur.totalInputTokens + (sumUsage?.input_tokens || 0),
         totalOutputTokens: totals
           ? totals.total_output_tokens
           : cur.totalOutputTokens + (sumUsage?.output_tokens || 0),
+        totalUncachedInputTokens: totals?.total_uncached_input_tokens !== undefined
+          ? totals.total_uncached_input_tokens
+          : cur.totalUncachedInputTokens + (sumUsage?.uncached_input_tokens || 0),
+        totalCacheReadTokens: totals?.total_cache_read_tokens !== undefined
+          ? totals.total_cache_read_tokens
+          : cur.totalCacheReadTokens + (sumUsage?.cache_read_tokens || 0),
         totalCostUsd: totals
           ? totals.total_cost_usd
           : cur.totalCostUsd + (sumUsage?.cost_usd || 0),
@@ -786,7 +1002,9 @@ export function InterviewView(
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-0.5">
                         <span>{fmtDate(item.updated_at || item.created_at)}</span>
                         <span className="font-mono text-slate-600">
-                          Input {fmtNum(item.total_input_tokens)} · Output {fmtNum(item.total_output_tokens)} tokens
+                          {(item.total_cache_read_tokens || 0) > 0
+                            ? `新輸入 ${fmtNum(item.total_uncached_input_tokens || 0)} · 快取 ${fmtNum(item.total_cache_read_tokens)} · Out ${fmtNum(item.total_output_tokens)} tokens`
+                            : `Input ${fmtNum(item.total_input_tokens)} · Output ${fmtNum(item.total_output_tokens)} tokens`}
                         </span>
                         {cost && <span className="font-mono text-amber-700">{cost}</span>}
                       </div>
@@ -842,6 +1060,18 @@ export function InterviewView(
               ? <>目前使用 Profile：<span className="font-medium text-slate-800">{profileDisplayName(activeProfile.profile)}</span></>
               : "目前未選 Profile；開始後會使用範例背景示意。"}
           </div>
+          <label className="mb-3 flex items-start gap-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cleanJdWithAi}
+              onChange={(e) => setCleanJdWithAi(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-300"
+            />
+            <span>
+              <strong className="font-medium text-indigo-900">開局先用最便宜模型 + low effort 清洗 JD（推薦）</strong>：
+              自動濾除勞健保、禮券、員工旅遊等非核心福利雜訊，100% 保留技術要求與職責並快取重用，可在練習中對照清洗前後內容。
+            </span>
+          </label>
           <textarea
             className="w-full border border-slate-300 rounded-lg p-3 text-sm h-32 focus:outline-none focus:ring-2 focus:ring-brand-200"
             placeholder="貼上職缺 JD 文字…" value={manualJd} onChange={(e) => setManualJd(e.target.value)} />
@@ -1071,6 +1301,8 @@ export function InterviewView(
             </p>
             <p className="text-sm whitespace-pre-wrap leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3">{cur.feedback.sample_answer}</p>
           </>)}
+
+          <PromptInspector snapshot={cur.feedback.prompt_snapshot} />
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button onClick={next} loading={cur.busy} icon={ArrowRight}>

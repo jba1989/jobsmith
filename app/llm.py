@@ -36,8 +36,21 @@ def _record_api_message_usage(raw_msg) -> None:
             or tok_usage.get("output_tokens")
             or 0
         )
+        in_details = meta.get("input_token_details") if isinstance(meta.get("input_token_details"), dict) else {}
+        out_details = meta.get("output_token_details") if isinstance(meta.get("output_token_details"), dict) else {}
+        c_read = int(in_details.get("cache_read") or 0)
+        c_create = int(in_details.get("cache_creation") or 0)
+        thinking = int(out_details.get("reasoning") or 0)
         if in_tok or out_tok:
-            telemetry.record_llm(input_tokens=in_tok, output_tokens=out_tok, cost_usd=0.0)
+            telemetry.record_llm(
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_usd=0.0,
+                uncached_input_tokens=max(0, in_tok - c_read - c_create),
+                cache_read_tokens=c_read,
+                cache_creation_tokens=c_create,
+                thinking_tokens=thinking,
+            )
     except Exception:
         pass
 
@@ -131,14 +144,18 @@ def get_llm(
     max_tokens: int = 2000,
     timeout: int | None = None,
     structured_retries: int | None = None,
+    prefer_cheapest: bool = False,
 ):
-    """依分層與『當前後端』回傳設定好的 chat model（含重試）。"""
+    """依分層與『當前後端』回傳設定好的 chat model（含重試）。
+
+    prefer_cheapest=True 時（如面試前的 JD 雜訊清洗），強制優先選用該廠商最便宜輕量的模型與 low effort。
+    """
     backend = settings.current_backend()
     if backend == "claude_cli":
         from app.llm_cli import CLAUDE_TIER_MODELS, ClaudeCLIChat
 
         choice = settings.cli_model("claude_cli")
-        model = CLAUDE_TIER_MODELS[tier] if choice == "auto" else choice
+        model = "haiku" if prefer_cheapest else (CLAUDE_TIER_MODELS[tier] if choice == "auto" else choice)
         return ClaudeCLIChat(
             model,
             max_tokens=max_tokens,
@@ -148,7 +165,7 @@ def get_llm(
     if backend == "codex_cli":
         from app.llm_cli import CodexCLIChat
         choice = settings.cli_model("codex_cli")
-        effort = settings.cli_effort("codex_cli")
+        effort = "low" if (prefer_cheapest or tier == "cheap") else settings.cli_effort("codex_cli")
         return CodexCLIChat(tier, max_tokens=max_tokens,
                             model=None if choice == "auto" else choice,
                             effort=None if effort == "auto" else effort,
@@ -157,11 +174,16 @@ def get_llm(
     if backend == "agy_cli":
         from app.llm_cli import AgyCLIChat
         choice = settings.cli_model("agy_cli")
-        effort = settings.cli_effort("agy_cli")
+        effort = "low" if (prefer_cheapest or tier == "cheap") else settings.cli_effort("agy_cli")
+        if prefer_cheapest:
+            choices = settings.cli_model_choices("agy_cli")
+            cheapest_agy = "gemini-4-neon" if "gemini-4-neon" in choices else (None if choice == "auto" else choice)
+        else:
+            cheapest_agy = None if choice == "auto" else choice
         return AgyCLIChat(
             tier,
             max_tokens=max_tokens,
-            model=None if choice == "auto" else choice,
+            model=cheapest_agy,
             effort=None if effort == "auto" else effort,
             timeout=timeout or 300,
             structured_retries=structured_retries or 3,
